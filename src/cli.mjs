@@ -2,6 +2,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { session } from './session.mjs'
 import { launch } from './chrome.mjs'
 import { serve } from './server.mjs'
 import { hunt } from './hunt.mjs'
@@ -11,6 +12,7 @@ import { readRoute, PHONE } from './run.mjs'
 import { huntGodot, reportGodot, checkGodot, keepGodot } from './godot.mjs'
 import { frameLogs } from './logs.mjs'
 import { load, save, copy, drop, has, HOME } from './store.mjs'
+import { pack } from './pack.mjs'
 import { cut, widenWorld } from './cut.mjs'
 import { install } from './install.mjs'
 import { mb, num, software } from './words.mjs'
@@ -21,6 +23,7 @@ const HELP = `ferret: finds what slows a game down and proves that a fix helped
   check                      after a change: old and new version side by side
   check --first              the same, against the very first version
   keep                       accept the change: the next check compares with it
+  pack <world.json> --out <directory>   write a compressed, range-readable map
   cut <model.glb>            cut a big map into sectors that load around the player, with lighter versions for the distance
         --out <folder>       where to write (default: a folder next to the model)      --size 64  side of a sector in metres
   cut <world.json>           add the far distance to a world that is already in sectors
@@ -38,10 +41,11 @@ Options for hunt:  --route <file.json>  what the player does (kept for check)
 Set FERRET_BROWSER to use a certain browser.`
 
 async function withGame(game, show, work) {
+  const route = readRoute(game.routeFile)
   const local = !/^https?:/.test(game.target), site = local ? await serve(game.target, { isolate: game.isolate }) : null
-  const browser = await launch({ show, ...game.view })
-  try { return await work(browser, { ...game, url: site?.url ?? game.target, route: readRoute(game.routeFile) }) }
-  finally { await browser.stop(); site?.stop() }
+  return session(site, () => launch({show, ...game.view}), browser =>
+    work(browser, { ...game, url: site?.url ?? game.target, route })
+  )
 }
 function summary({ world: w, props, shapes, solids, meshes, bytes, name, left }, out) {
   const sum = (k, f) => w.sectors.reduce((s, x) => s + (x[k]?.[f] ?? 0), 0), xs = w.sectors.map(s => s.id.split('_').map(Number)), span = i => (Math.max(...xs.map(x => x[i])) - Math.min(...xs.map(x => x[i])) + 1) * w.size, near = sum('near', 'triangles')
@@ -56,8 +60,14 @@ function summary({ world: w, props, shapes, solids, meshes, bytes, name, left },
 }
 export async function main(argv, say = console.log) {
   const { values: o, positionals: [cmd, target, second] } = parseArgs({ args: argv, allowPositionals: true, options: { route: { type: 'string' }, phone: { type: 'boolean' }, size: { type: 'string' }, scale: { type: 'string' }, spots: { type: 'string' }, seconds: { type: 'string' }, show: { type: 'boolean' }, isolate: { type: 'boolean' }, out: { type: 'string' }, first: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean' } } })
-  if (o.help || !['hunt', 'check', 'keep', 'frames', 'cut', 'install'].includes(cmd)) { say(HELP); return o.help || !cmd ? 0 : 1 }
+  if (o.help || !['hunt', 'check', 'keep', 'frames', 'cut', 'pack', 'install'].includes(cmd)) { say(HELP); return o.help || !cmd ? 0 : 1 }
   if (cmd === 'install') { say(await install(target)); return 0 }
+  if (cmd === 'pack') {
+    if (!target || !o.out) throw Error('Give a world.json and --out directory')
+    const result = await pack(target, o.out)
+    say(JSON.stringify(result))
+    return 0
+  }
   if (cmd === 'cut') {
     if (!target || !existsSync(target)) throw new Error('Which map? Give a .glb or .gltf file, or a world.json.')
     if (/\.json$/i.test(target)) { const { world: w } = await widenWorld(resolve(target), { say }); say(`Done: ${w.wide.map(l => `${l.sectors.length} tiles of ${l.size} m`).join(', ')}`); return 0 }

@@ -7,15 +7,43 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { archiveReader } from './archive.js'
+import { viewVolume, deviceBudget } from './view.js'
 import { Sectors } from './sectors.js'
 
 const HIDDEN = 30 // the layer of things that are drawn only into shadows
 const weight = o => { let n = 0; o.traverse(m => { const g = m.geometry; if (!g) return; for (const a of Object.values(g.attributes)) n += (a.data ?? a).array.byteLength; n += g.index?.array.byteLength ?? 0 }); return n }
 const get = async (url, signal) => { const r = await fetch(url, { signal }); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r }
 
-export async function openWorld(from, { scene, camera, renderer, reach, memory, budget, hide = true, cast = () => true, onProgress } = {}) {
+/**
+ * @param {string|object} from
+ * @param {{scene:object,camera:object,renderer?:object,reach?:{near?:number,data?:number,end?:number,fine?:number},
+ * cull?:boolean,memory?:number,budget?:number,hide?:boolean,cast?:Function,onProgress?:(fraction:number)=>void}} options
+ */
+export async function openWorld(from, { scene, camera, renderer, reach, memory, budget, cull = true, hide = true, cast = () => true, onProgress } = {}) {
   const base = typeof from === 'string' ? from.replace(/[^/]*(\?.*)?$/, '') : from.base ?? '', file = typeof from === 'string' ? await (await get(from)).json() : from
   if (file.format !== 'sectors' || file.version !== 1) throw new Error('This is not a world.json that this version can read.')
+  if (!(Number.isFinite(file.size) && file.size > 0) || !Array.isArray(file.sectors)) throw new Error('Invalid sector size or list')
+  const ids = new Set()
+  for (const tile of file.sectors) {
+    if (!/^-?\d+_-?\d+$/.test(tile?.id) || ids.has(tile.id) || !Array.isArray(tile.box) || tile.box.length !== 6 || !tile.box.every(Number.isFinite)) {
+      throw new Error('Invalid or duplicate sector: ' + tile?.id)
+    }
+    ids.add(tile.id)
+    for (const level of ['near', 'far', 'data']) {
+      const entry = tile[level]
+      if (entry != null && (typeof entry.file !== 'string' || !entry.file)) throw new Error('Missing ' + level + ' file for ' + tile.id)
+    }
+  }
+  let levelSize = file.size
+  for (const layer of file.wide ?? []) {
+    if (layer.size !== 2 * levelSize || !Array.isArray(layer.sectors)) throw new Error('Invalid wide sector level')
+    levelSize = layer.size
+  }
+  const volume = viewVolume(), device = deviceBudget()
+  let inFrame = 0, instances = 0
+  const archive = file.archive ? archiveReader(file.archive, base) : null
+  const read = (name,signal) => archive ? archive.get(name,signal) : get(base + name,signal)
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder)
   const root = new THREE.Group(); root.name = file.info?.name ?? 'world'; scene.add(root)
   const listeners = new Map(), tell = (name, ...a) => { for (const f of listeners.get(name) ?? []) f(...a) }
@@ -23,9 +51,14 @@ export async function openWorld(from, { scene, camera, renderer, reach, memory, 
   // Materials and repeated shapes are loaded once and shared by all sectors.
   const looks = new Map(), shapes = new Map(), variants = new Map(), size = renderer?.capabilities?.getMaxAnisotropy?.() ?? 1
   const own = o => o.userData.name ?? o.name
-  if (file.kit) for (const o of (await loader.parseAsync(await (await get(base + file.kit)).arrayBuffer(), base)).scene.children) {
+  if (file.kit) for (const o of (await loader.parseAsync(await (await read(file.kit)).arrayBuffer(), base)).scene.children) {
     if (own(o).startsWith('look:')) { const m = o.material; for (const t of [m.map, m.normalMap]) if (t) t.anisotropy = Math.min(8, size); looks.set(m.name, m); continue }
-    o.updateMatrixWorld(true); const list = []; o.traverse(m => { if (m.isMesh) list.push({ geometry: m.geometry, name: m.material.name, local: m.matrixWorld.clone() }) }); shapes.set(own(o), { parts: list, size: o.userData.size ?? 1 })
+    o.updateMatrixWorld(true); const list = []; o.traverse(m => { if (m.isMesh) list.push({ geometry: m.geometry, name: m.material.name, local: m.matrixWorld.clone() }) }); const bounds = new THREE.Sphere()
+    for (const q of list) {
+      q.geometry.computeBoundingSphere()
+      bounds.union(q.geometry.boundingSphere.clone().applyMatrix4(q.local))
+    }
+    shapes.set(own(o), { parts: list, size: o.userData.size ?? 1, bounds })
   }
   const wide = new THREE.MeshStandardMaterial({ name: 'wide', vertexColors: true, flatShading: true, roughness: 0.95 })
   // three.js sets a material up again whenever it goes from a plain mesh to one with many copies, so each kind gets its own.
@@ -53,22 +86,46 @@ export async function openWorld(from, { scene, camera, renderer, reach, memory, 
   }
   const eye = new THREE.Vector3(), way = new THREE.Vector3(), placed = new THREE.Vector3(never, 0, 0), M = new THREE.Matrix4()
   function place() {
-    placed.copy(eye); stale = false; const lists = new Map()
+    instances = 0
+    const changed = stale; placed.copy(eye); stale = false; const lists = new Map()
     for (const [id, list] of propsOf) {
+      if (cull && list.bounds && !volume.visible(list.bounds)) continue
       const out = hidden?.is(id)
       for (const p of list) {
-        const s = shapes.get(p.shape); if (!s || !p.object.visible) continue
+        const s = shapes.get(p.shape); if (!s || !p.object.visible || (cull && !volume.prop(p.object, s.bounds))) continue
         const d = p.object.position.distanceTo(eye), big = s.size * p.object.scale.x
         if (d > big * 180 * world.props.reach || out && d > 40) continue // smaller than a few points on the screen
         const name = d > Math.max(12, big * 12) * world.props.reach && shapes.has(`${p.shape}-far`) ? `${p.shape}-far` : p.shape
-        lists.has(name) ? lists.get(name).push(p) : lists.set(name, [p])
+        instances++; lists.has(name) ? lists.get(name).push(p) : lists.set(name, [p])
       }
     }
-    for (const [name, list] of lists) for (const m of pool(name, list.length)?.meshes ?? []) { list.forEach((p, i) => m.setMatrixAt(i, M.multiplyMatrices(p.object.matrix, m.userData.local))); m.count = list.length; m.instanceMatrix.needsUpdate = true }
-    for (const [name, p] of pools) if (!lists.has(name)) for (const m of p.meshes) m.count = 0
+    for (const [name, list] of lists) {
+      const batch = pool(name, list.length)
+      if (!batch) continue
+      // Most camera moves leave the instance order intact. Keep the GPU buffer.
+      const upload = changed || batch.previous?.length !== list.length || list.some((item,i) => item !== batch.previous[i])
+      for (const m of batch.meshes) {
+        m.count = list.length
+        if (!upload) continue
+        list.forEach((p,i) => m.setMatrixAt(i,M.multiplyMatrices(p.object.matrix,m.userData.local)))
+        m.instanceMatrix.needsUpdate = true
+      }
+      batch.previous = list
+    }
+    for (const [name, p] of pools) if (!lists.has(name)) { p.previous = null; for (const m of p.meshes) m.count = 0 }
   }
   props.reach = 1
 
+  function bound(list) {
+    const box = new THREE.Box3(), sphere = new THREE.Sphere(), corner = new THREE.Box3()
+    for (const p of list) {
+      const shape = shapes.get(p.shape)
+      if (!shape) continue
+      sphere.copy(shape.bounds).applyMatrix4(p.object.matrix).getBoundingBox(corner)
+      box.union(corner)
+    }
+    list.bounds = box.isEmpty() ? null : [...box.min.toArray(), ...box.max.toArray()]
+  }
   const enter = (tile, data) => {
     data.solids ??= []; data.props ??= []; data.places ??= []
     walk.add(tile.id, data.solids)
@@ -77,21 +134,30 @@ export async function openWorld(from, { scene, camera, renderer, reach, memory, 
       if (was) { object.position.copy(was.position); object.quaternion.copy(was.quaternion); object.scale.copy(was.scale); object.visible = was.visible } else { object.position.fromArray(p.position); object.quaternion.fromArray(p.rotation); object.scale.fromArray(p.scale ?? [1, 1, 1]) }
       object.updateMatrix(); return { ...p.extras, id, object, kind: p.kind, shape: p.shape, model: p.shape, seen: object.visible }
     })
+    bound(list)
     propsOf.set(tile.id, list); props.push(...list); stale = true; tell('data', tile, { ...data, props: list })
   }
   const leave = tile => { walk.remove(tile.id); const gone = new Set(propsOf.get(tile.id)); propsOf.delete(tile.id); for (let i = props.length - 1; i >= 0; i--) if (gone.has(props[i])) props.splice(i, 1); stale = true; tell('gone', tile) }
 
   const blank = new THREE.Scene(), tiny = renderer?.isWebGLRenderer ? new THREE.WebGLRenderTarget(1, 1) : null, lens = new THREE.OrthographicCamera(), stand = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ colorWrite: false })); stand.frustumCulled = false; blank.add(stand)
   const sectors = new Sectors({
-    world: file, reach: { ...(scene.fog?.isFog ? { end: scene.fog.far * 1.05 } : {}), ...reach }, memory: memory ?? (Math.min(navigator.deviceMemory ?? 4, 8) >= 4 ? 512e6 : 224e6), budget,
+    world: file, reach: { end: Math.min(camera.far ?? Infinity, scene.fog?.isFog ? scene.fog.far * 1.05 : device.end), ...reach },
+    memory: memory ?? device.memory, budget: budget ?? device.budget, loads: device.loads,
+    inView: cull ? volume.stream : null,
     async load(tile, level, signal) {
       const e = level === 'wide' ? tile.entry : tile.entry[level]; if (!e?.file) return null
-      const r = await get(base + e.file, signal); if (level === 'data') return { data: await r.json() }
+      const r = await read(e.file, signal); if (level === 'data') {
+        const data = await r.json()
+        const vector = (v, n) => Array.isArray(v) && v.length === n && v.every(Number.isFinite)
+        if (!data || !Array.isArray(data.solids) || data.solids.some(b => !vector(b?.position, 3) || !vector(b.box, 3) || (b.rotation && !vector(b.rotation, 4))) ||
+            !Array.isArray(data.props ?? []) || !Array.isArray(data.places ?? [])) throw new Error('Invalid sector data: ' + e.file)
+        return { data }
+      }
       const group = (await loader.parseAsync(await r.arrayBuffer(), base)).scene; group.name = `${root.name} ${level} ${tile.size} ${tile.id}`; group.position.set(tile.i * tile.size, 0, tile.j * tile.size); group.updateMatrixWorld(true)
       group.traverse(o => { o.matrixAutoUpdate = false; if (!o.isMesh) return; const old = o.material; o.material = look(old.name, o.geometry); o.name = level === 'wide' ? 'wide world' : `${old.name || 'mesh'} (${level})`; if (old !== o.material) old.dispose(); shade(o); if (level === 'wide') o.castShadow = false }); group.matrixWorldAutoUpdate = false
       return group
     },
-    weigh: (t, tile, level) => level === 'data' ? 0 : weight(t),
+    weigh: (t, tile, level) => level === 'data' ? (tile.entry.data.bytes ?? 0) * 4 : weight(t),
     // Sends the corners to the graphics card one mesh at a time, before the sector is shown.
     * prepare(t, tile, level) {
       if (level === 'data') { enter(tile, t.data); return }
@@ -109,6 +175,7 @@ export async function openWorld(from, { scene, camera, renderer, reach, memory, 
   })
   let hidden = hide && renderer?.isWebGLRenderer ? new Hidden(renderer, camera, root, () => { stale = true }) : null
 
+  const lastMatrix = new THREE.Matrix4(), lastProjection = new THREE.Matrix4()
   const world = {
     root, sectors, info: file.info ?? {}, props, wide, renderer, camera, scene,
     start: file.info?.start ? new THREE.Vector3(...file.info.start) : null, look: file.info?.look ? new THREE.Vector3(...file.info.look) : null,
@@ -118,8 +185,20 @@ export async function openWorld(from, { scene, camera, renderer, reach, memory, 
     off(name, f) { listeners.set(name, (listeners.get(name) ?? []).filter(g => g !== f)); return world },
     update(dt = 1 / 60) {
       camera.updateMatrixWorld(); eye.setFromMatrixPosition(camera.matrixWorld); camera.getWorldDirection(way)
-      sectors.update(eye, dt, way); hidden?.update(eye)
-      if (stale || eye.distanceTo(placed) > 4) place()
+      if (cull && volume.update(camera, eye, way)) sectors.dirty = true
+      sectors.update(eye, dt, way)
+      inFrame = 0
+      for (const s of sectors.shown) {
+        if (!s.thing) continue
+        s.thing.visible = !cull || volume.visible(s.tile.box)
+        if (s.thing.visible) inFrame++
+      }
+      hidden?.update(eye)
+      if (stale || eye.distanceTo(placed) > 4 || (cull && !lastMatrix.equals(camera.matrixWorld)) || !lastProjection.equals(camera.projectionMatrix)) {
+        place()
+        lastMatrix.copy(camera.matrixWorld)
+        lastProjection.copy(camera.projectionMatrix)
+      }
     },
     /** Waits until everything around the camera is loaded. Call it behind the loading screen. */
     async settle({ timeout = 60 } = {}) {
@@ -128,17 +207,34 @@ export async function openWorld(from, { scene, camera, renderer, reach, memory, 
     },
     /** After moving, hiding or resizing the `object` of a prop. The world remembers it when the player comes back. */
     sync(...list) {
+      const dirty = new Set()
       for (const p of list.length ? list : props) {
         const o = p.object, same = M.compose(o.position, o.quaternion, o.scale).equals(o.matrix); if (same && o.visible === p.seen) continue
         o.matrix.copy(M); p.seen = o.visible; stale = true
+        dirty.add(p.id.slice(0,p.id.lastIndexOf('/')))
         changed.set(p.id, { position: o.position.clone(), quaternion: o.quaternion.clone(), scale: o.scale.clone(), visible: o.visible })
       }
+      for (const id of dirty) if (propsOf.has(id)) bound(propsOf.get(id))
+    },
+    saveProps() {
+      return Array.from(changed, ([id,p])=>[id,p.position.toArray(),p.quaternion.toArray(),p.scale.toArray(),p.visible])
+    },
+    restoreProps(rows) {
+      if (propsOf.size) throw Error('Restore map objects before loading sectors')
+      const next = new Map()
+      for (const [id,position,rotation,scale,visible] of rows) {
+        const vector = (v,n) => Array.isArray(v) && v.length===n && v.every(Number.isFinite)
+        if (typeof id!=='string'||!vector(position,3)||!vector(rotation,4)||!vector(scale,3)||typeof visible!=='boolean') throw Error('Invalid map object')
+        next.set(id,{position:new THREE.Vector3().fromArray(position),quaternion:new THREE.Quaternion().fromArray(rotation),scale:new THREE.Vector3().fromArray(scale),visible})
+      }
+      changed.clear()
+      for (const [id,p] of next) changed.set(id,p)
     },
     refresh() { stale = true },
     groundAt: walk.groundAt, pushOut: walk.pushOut, ready: (x, z) => sectors.solid(x, z),
     get solids() { return walk.all() },
-    facts() { const shown = [...sectors.shown], n = l => shown.filter(s => s.level === l).length; return { near: n('near'), far: n('far'), wide: n('wide'), hidden: hidden?.count ?? 0, loading: sectors.waiting, memory: sectors.bytes, reach: sectors.reach.near * sectors.squeeze } },
-    dispose() { hidden?.dispose(); hidden = null; sectors.dispose(); scene.remove(root); for (const p of pools.values()) p.meshes.forEach(m => m.dispose()); for (const s of shapes.values()) s.parts.forEach(p => p.geometry.dispose()); for (const m of [...looks.values(), ...variants.values(), wide]) { for (const v of Object.values(m)) if (v?.isTexture) v.dispose(); m.dispose() } tiny?.dispose(); blank.clear(); stand.material.dispose() },
+    facts() { const shown = [...sectors.shown], n = l => shown.filter(s => s.level === l).length; return { inFrame, instances, near: n('near'), far: n('far'), wide: n('wide'), hidden: hidden?.count ?? 0, loading: sectors.waiting, memory: sectors.bytes, reach: sectors.reach.near * sectors.squeeze } },
+    dispose() { hidden?.dispose(); hidden = null; sectors.dispose(); archive?.stop(); scene.remove(root); for (const p of pools.values()) p.meshes.forEach(m => m.dispose()); for (const s of shapes.values()) s.parts.forEach(p => p.geometry.dispose()); for (const m of [...looks.values(), ...variants.values(), wide]) { for (const v of Object.values(m)) if (v?.isTexture) v.dispose(); m.dispose() } tiny?.dispose(); blank.clear(); stand.material.dispose() },
   }
   return world
 }
@@ -171,9 +267,9 @@ export class Hidden {
     for (const e of this.list.values()) {
       const b = e.tile.box, close = eye.x > b[0] - 6 && eye.x < b[3] + 6 && eye.z > b[2] - 6 && eye.z < b[5] + 6 && eye.y > b[1] - 6 && eye.y < b[4] + 6
       if (e.waiting && gl.getQueryParameter(e.query, gl.QUERY_RESULT_AVAILABLE)) { e.waiting = false; if (gl.getQueryParameter(e.query, gl.QUERY_RESULT)) { e.unseen = 0; this.set(e, false) } else if (++e.unseen > 1) this.set(e, true) }
-      if (close) { e.unseen = 0; this.set(e, false) }
+      if (close || !e.thing.visible) { e.unseen = 0; this.set(e, false) }
       // Hidden ones are asked again every frame, so that they come back at once. Visible ones only now and then.
-      e.probe.visible = !close && !e.waiting && (e.hidden || e.unseen > 0 || (this.frame + e.turn) % 6 === 0)
+      e.probe.visible = e.thing.visible && !close && !e.waiting && (e.hidden || e.unseen > 0 || (this.frame + e.turn) % 6 === 0)
     }
   }
   dispose() { for (const e of [...this.list.values()]) this.show(e.thing, false); if (this.map.render === this.wrap) this.map.render = this.plain; this.box.dispose(); this.paint.dispose() }

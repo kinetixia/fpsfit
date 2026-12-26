@@ -14,13 +14,21 @@
   },
   "scripts": {
     "build": "node src/build.mjs",
-    "test": "npm run build && node --test --test-concurrency=1 test/*.test.mjs"
+    "test": "npm run build && node --test --test-concurrency=1 test/*.test.mjs",
+    "lint": "eslint src test web page examples",
+    "format": "prettier --write \"{src,test,web,page,examples}/**/*.{js,mjs}\"",
+    "types": "tsc -p tsconfig.types.json && tsc --noEmit --target ES2022 --module NodeNext types/*.d.ts",
+    "demo": "node examples/town/build.mjs",
+    "test:town": "npm run demo && node examples/town/check.mjs"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/extensions": "^4.5.1",
     "esbuild": "^0.28.2",
+    "eslint": "9.39.1",
     "meshoptimizer": "^1.3.0",
-    "three": "^0.188.0"
+    "prettier": "3.6.2",
+    "three": "^0.188.0",
+    "typescript": "5.9.3"
   }
 }

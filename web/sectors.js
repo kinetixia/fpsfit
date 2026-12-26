@@ -8,8 +8,19 @@ const never = Infinity
 const distance = (b, p) => Math.hypot(Math.max(b[0] - p.x, 0, p.x - b[3]), Math.max(b[1] - p.y, 0, p.y - b[4]), Math.max(b[2] - p.z, 0, p.z - b[5]))
 
 export class Sectors {
-  constructor({ world, load, show = () => {}, drop = () => {}, prepare = null, weigh = null, size = world.size ?? 64, top = null, reach = {}, memory = 512e6, loads = 6, budget = 2, now = () => performance.now(), onError = () => {} }) {
-    Object.assign(this, { load, show, drop, prepare, weigh, size, memory, loads, budget, now, onError })
+  /**
+   * @param {{ world: {size:number,sectors:object[],wide?:object[]} | ((i:number,j:number,size:number)=>object|null),
+   * load: (tile:any,level:string,signal:AbortSignal)=>unknown, show?:(item:any,on:boolean,tile:any,level:string)=>void,
+   * drop?:(item:any,tile:any,level:string)=>void, prepare?:Function, weigh?:Function, size?:number, top?:number,
+   * reach?:{near?:number,data?:number,fine?:number,end?:number},memory?:number,loads?:number,budget?:number,
+   * inView?:(box:number[],distance:number)=>boolean,now?:()=>number,onError?:(error:Error,tile:any,level:string)=>void }} options
+   */
+  constructor({ world, load, inView = null, show = () => {}, drop = () => {}, prepare = null, weigh = null, size = world.size ?? 64, top = null, reach = {}, memory = 512e6, loads = 6, budget = 2, now = () => performance.now(), onError = () => {} }) {
+    if (!Number.isFinite(size) || size <= 0) throw new Error('Expected a positive sector size')
+    if (typeof world === 'function' && top != null && (!Number.isInteger(Math.log2(top / size)) || top < size || !Number.isFinite(top))) {
+      throw new Error('The largest tile must be a power of two times the sector size')
+    }
+    Object.assign(this, { inView, load, show, drop, prepare, weigh, size, memory, loads, budget, now, onError })
     this.endless = typeof world === 'function'
     if (this.endless) { this.make = world; this.known = new Map(); this.top = top ?? size }
     else { this.maps = new Map([[size, new Map(world.sectors.map(s => [s.id, s]))], ...(world.wide ?? []).map(w => [w.size, new Map(w.sectors.map(s => [s.id, s]))])]); this.top = Math.max(...this.maps.keys()) }
@@ -31,7 +42,12 @@ export class Sectors {
     for (let i = Math.floor((eye.x - end) / S); i <= Math.floor((eye.x + end) / S); i++) for (let j = Math.floor((eye.z - end) / S); j <= Math.floor((eye.z + end) / S); j++) { const t = this.tile(i, j, S); if (t && distance(t.box, { ...eye, y: Math.min(Math.max(eye.y, t.box[1]), t.box[4]) }) < end) yield t }
   }
 
-  /** Call once per frame with the place of the camera. */
+  /**
+   * Call once per frame with the place of the camera.
+   * @param {{x:number,y:number,z:number}} eye
+   * @param {number} [dt]
+   * @param {{x:number,z:number}} [view]
+   */
   update(eye, dt = 1 / 60, view = null) {
     if (this.gone) return
     this.time += dt; this.room = Math.max(this.budget, dt * 100) // when frames are long anyway, a tenth of them goes into loading
@@ -63,6 +79,14 @@ export class Sectors {
     const out = [], keep = (set, k, on) => { on ? set.add(k) : set.delete(k); return on }
     const visit = t => {
       const d = this.far(t)
+      if (this.inView && !this.inView(t.box, d)) {
+        // Keep ground and interactive objects active all around the player.
+        if (d < reach.data) {
+          if (t.size === this.size) this.want(t, 'data', d)
+          else for (const child of this.parts(t)) visit(child)
+        }
+        return []
+      }
       if (t.size === this.size) {
         if (d < reach.data) this.want(t, 'data', d)
         const e = t.entry, near = e.near && (keep(this.close, t.key, d < reach.near * q * (this.close.has(t.key) ? 1.12 : 1)) || !e.far), level = near ? 'near' : 'far', other = near ? 'far' : 'near'
@@ -112,7 +136,7 @@ export class Sectors {
       Promise.resolve().then(() => this.load(s.tile, s.level, s.stop.signal)).then(thing => {
         if (this.gone || s.stop.signal.aborted) { if (thing) this.drop(thing, s.tile, s.level); return }
         s.thing = thing; s.bytes = this.weigh?.(thing, s.tile, s.level) ?? (s.tile.entry[s.level]?.bytes ?? s.tile.entry.bytes ?? 0) * 3; this.bytes += s.bytes; s.state = 'working'; s.steps = thing && this.prepare?.(thing, s.tile, s.level); (this.work ??= []).push(s)
-      }, e => { if (this.gone || s.stop.signal.aborted) return; s.tries++; s.state = s.tries > 4 ? 'lost' : 'idle'; s.after = this.time + 2 ** s.tries / 2; this.onError(e, s.tile, s.level); this.dirty = true }).finally(() => { this.running-- })
+      }, e => { if (this.gone || s.stop.signal.aborted) return; s.tries++; s.state = s.tries > 4 && s.level !== 'data' ? 'lost' : 'idle'; s.after = this.time + 2 ** Math.min(6, s.tries) / 2; this.onError(e, s.tile, s.level); this.dirty = true }).finally(() => { this.running-- })
     }
     // Handing things to the graphics card is cut into small steps, a few per frame.
     const end = this.now() + (this.room ?? this.budget)
@@ -123,9 +147,16 @@ export class Sectors {
       if (this.now() >= end) return
     }
   }
+  // A missing visual can use another level. Collision data must keep retrying.
+  retryData() {
+    for (const s of this.slots.values()) {
+      if (s.level === 'data' && s.state === 'idle') s.after = this.time
+    }
+    this.dirty = true
+  }
   /** True when the ground under this place is loaded, or when there is none to load. */
-  solid(x, z) { const t = this.tile(Math.floor(x / this.size), Math.floor(z / this.size), this.size); return !t?.entry.data || this.has(t, 'data') || this.lost(t, 'data') }
+  solid(x, z) { const t = this.tile(Math.floor(x / this.size), Math.floor(z / this.size), this.size); return !t?.entry.data || this.has(t, 'data') }
   /** Things still missing for the picture around the player. 0 means that everything is there. */
   get missing() { return this.dirty || !this.planned ? Math.max(1, this.waiting) : this.waiting }
-  dispose() { for (const s of [...this.slots.values()]) { s.stop?.abort(); this.free(s) } this.gone = true }
+  dispose() { for (const s of [...this.slots.values()]) { s.stop?.abort(); this.free(s) } this.known?.clear(); this.split.clear(); this.close.clear(); this.queue.length = 0; if (this.work) this.work.length = 0; this.gone = true }
 }

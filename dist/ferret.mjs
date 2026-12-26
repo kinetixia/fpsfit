@@ -2,8 +2,22 @@
 
 // src/cli.mjs
 import { existsSync as existsSync5, statSync } from "node:fs";
-import { join as join7, resolve as resolve3 } from "node:path";
+import { join as join8, resolve as resolve4 } from "node:path";
 import { parseArgs } from "node:util";
+
+// src/session.mjs
+async function session(site, launch2, work) {
+  try {
+    let browser = await launch2();
+    try {
+      return await work(browser);
+    } finally {
+      await browser.stop();
+    }
+  } finally {
+    await site?.stop();
+  }
+}
 
 // src/chrome.mjs
 import { spawn, execFileSync } from "node:child_process";
@@ -74,16 +88,16 @@ async function launch({ show = !1, width = 1280, height = 720, software: softwar
     }
     chunk.length && rest.push(chunk);
   });
-  let send = (method, params = {}, sessionId) => dead ? Promise.reject(dead) : new Promise((resolve4, reject) => {
+  let send = (method, params = {}, sessionId) => dead ? Promise.reject(dead) : new Promise((resolve5, reject) => {
     let id = ++last;
-    waiting.set(id, { resolve: resolve4, reject, method }), child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
+    waiting.set(id, { resolve: resolve5, reject, method }), child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
   });
   return { tab: async () => {
     let { browserContextId } = await send("Target.createBrowserContext"), { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId, width, height }), { sessionId } = await send("Target.attachToTarget", { targetId, flatten: !0 }), on = /* @__PURE__ */ new Map(), mine = /* @__PURE__ */ new Set([sessionId]), hear = (m) => {
       if (mine.has(m.sessionId)) for (let f of on.get(m.method) ?? []) f(m.params, m.sessionId);
     };
     return listeners.add(hear), {
-      send: (method, params, session = sessionId) => send(method, params, session),
+      send: (method, params, session2 = sessionId) => send(method, params, session2),
       on: (method, f) => {
         on.set(method, [...on.get(method) ?? [], f]);
       },
@@ -120,6 +134,12 @@ async function serve(dir, { isolate = !1 } = {}) {
     try {
       let p = await realpath(join2(root, decodeURIComponent(new URL(q.url, "http://x").pathname)));
       if ((await stat(p)).isDirectory() && (p = await realpath(join2(p, "index.html"))), p !== root && !p.startsWith(root + sep)) throw 0;
+      if (p.endsWith(".pack") && q.headers.range) {
+        let size = (await stat(p)).size, match = /^bytes=(\d+)-(\d+)$/.exec(q.headers.range), start = Number(match?.[1]), end = Number(match?.[2]);
+        if (!match || start > end || end >= size) return s.writeHead(416, { "Content-Range": "bytes */" + size }).end();
+        s.writeHead(206, { "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": end - start + 1 }), createReadStream(p, { start, end }).on("error", () => s.destroy()).pipe(s);
+        return;
+      }
       s.writeHead(200, { "content-type": TYPES[extname(p).slice(1).toLowerCase()] ?? "application/octet-stream", "content-length": (await stat(p)).size, "cache-control": "no-store", ...isolate ? { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "credentialless" } : {} }), createReadStream(p).on("error", () => s.destroy()).pipe(s);
     } catch {
       s.writeHead(404).end();
@@ -191,23 +211,23 @@ async function open(browser, { url, mode = "step", epoch, view = {}, route, reco
     errors.length < 10 && errors.push((p.exceptionDetails.exception?.description ?? p.exceptionDetails.text).split(`
 `).slice(0, 2).join(" "));
   }), tab.on("Page.javascriptDialogOpening", () => tab.send("Page.handleJavaScriptDialog", { accept: !0 }).catch(() => {
-  })), tab.on("Fetch.requestPaused", async (p, session) => {
-    let address = p.request.url, id = p.requestId, go = () => tab.send("Fetch.continueRequest", { requestId: id }, session).catch(() => {
+  })), tab.on("Fetch.requestPaused", async (p, session2) => {
+    let address = p.request.url, id = p.requestId, go = () => tab.send("Fetch.continueRequest", { requestId: id }, session2).catch(() => {
     });
     try {
       if (replay) {
         let f = replay.files.get(`${p.request.method} ${address}`) ?? replay.files.get(`${p.request.method} ${address.split("?")[0]}`);
-        return f ? await tab.send("Fetch.fulfillRequest", { requestId: id, responseCode: f.status, responseHeaders: f.headers, body: await replay.body(f.name) }, session) : (missing.add(address), go());
+        return f ? await tab.send("Fetch.fulfillRequest", { requestId: id, responseCode: f.status, responseHeaders: f.headers, body: await replay.body(f.name) }, session2) : (missing.add(address), go());
       }
       let status = p.responseStatusCode, type = p.responseHeaders?.find((h) => h.name.toLowerCase() === "content-type")?.value ?? "";
       if (!status || status >= 300 && status < 400 || type.includes("event-stream")) return go();
-      let r = await tab.send("Fetch.getResponseBody", { requestId: id }, session);
+      let r = await tab.send("Fetch.getResponseBody", { requestId: id }, session2);
       record.add(p.request.method, address, status, p.responseHeaders, Buffer.from(r.body, r.base64Encoded ? "base64" : "utf8")), go();
     } catch {
       go();
     }
   });
-  let catchAll = (session) => record || replay ? tab.send("Fetch.enable", { patterns: [{ urlPattern: "http*", requestStage: replay ? "Request" : "Response" }] }, session).catch(() => {
+  let catchAll = (session2) => record || replay ? tab.send("Fetch.enable", { patterns: [{ urlPattern: "http*", requestStage: replay ? "Request" : "Response" }] }, session2).catch(() => {
   }) : null;
   tab.on("Target.attachedToTarget", async (p) => {
     tab.adopt(p.sessionId), p.targetInfo.type === "worker" && await catchAll(p.sessionId), tab.send("Runtime.runIfWaitingForDebugger", {}, p.sessionId).catch(() => {
@@ -296,7 +316,9 @@ import { dirname, join as join3 } from "node:path";
 var HOME = ".ferret";
 async function home() {
   return await mkdir(HOME, { recursive: !0 }), await writeFile(join3(HOME, ".gitignore"), `*
-`), HOME;
+`, { flag: "wx" }).catch((e) => {
+    if (e.code !== "EEXIST") throw e;
+  }), HOME;
 }
 var has = (f) => access(join3(HOME, f)).then(() => !0, () => !1), load = async (f, none) => {
   try {
@@ -1104,10 +1126,43 @@ async function frameLogs(a, b) {
 `);
 }
 
+// src/pack.mjs
+import { readFile as readFile5, mkdir as mkdir3, open as open2, rename, rm as rm4, writeFile as writeFile3 } from "node:fs/promises";
+import { dirname as dirname2, join as join5, relative, resolve as resolve2, isAbsolute } from "node:path";
+import { gzipSync as gzipSync2 } from "node:zlib";
+import { createHash as createHash2, randomUUID } from "node:crypto";
+async function pack(file, out) {
+  let root = dirname2(resolve2(file)), world = JSON.parse(await readFile5(file, "utf8"));
+  if (world.format !== "sectors" || world.version !== 1 || world.archive || resolve2(out) === root)
+    throw Error("Use an unpacked world.json and a separate output directory");
+  let entries = [world.kit, world.info?.places];
+  for (let tile of world.sectors) for (let key3 of ["near", "far", "data"]) entries.push(tile[key3]?.file);
+  for (let layer of world.wide ?? []) for (let tile of layer.sectors) entries.push(tile.file);
+  await mkdir3(out, { recursive: !0 });
+  let temp = join5(out, "." + randomUUID()), hash = createHash2("sha256"), index = /* @__PURE__ */ Object.create(null), bytes2 = 0, raw = 0;
+  try {
+    let handle = await open2(temp, "wx");
+    try {
+      for (let name2 of new Set(entries.filter(Boolean))) {
+        let path = resolve2(root, name2), local = relative(root, path);
+        if (isAbsolute(local) || local.startsWith("..")) throw Error("Expected a local map file");
+        let input = await readFile5(path), chunk = gzipSync2(input, { level: 6 });
+        await handle.writeFile(chunk), hash.update(chunk), index[name2] = [bytes2, chunk.length, input.length], bytes2 += chunk.length, raw += input.length;
+      }
+    } finally {
+      await handle.close();
+    }
+    let name = hash.digest("hex").slice(0, 24) + ".pack";
+    return await rename(temp, join5(out, name)), world.archive = { file: name, bytes: bytes2, index }, await writeFile3(temp, JSON.stringify(world), { flag: "wx" }), await rename(temp, join5(out, "world.json")), { raw, bytes: bytes2, count: Object.keys(index).length };
+  } finally {
+    await rm4(temp, { force: !0 });
+  }
+}
+
 // src/cut.mjs
 import { existsSync as existsSync3, readFileSync as readFileSync2 } from "node:fs";
-import { mkdir as mkdir3, readFile as readFile5, rm as rm4, writeFile as writeFile3 } from "node:fs/promises";
-import { basename, dirname as dirname2, join as join5 } from "node:path";
+import { mkdir as mkdir4, readFile as readFile6, rm as rm5, writeFile as writeFile4 } from "node:fs/promises";
+import { basename, dirname as dirname3, join as join6 } from "node:path";
 
 // node_modules/property-graph/dist/index.mjs
 var EventDispatcher = class {
@@ -2174,7 +2229,7 @@ var ALPHABET = "23456789abdegjkmnpqrvwxyzABDEGJKMNPQRVWXYZ", UNIQUE_RETRIES = 99
   * @param other Property to copy references from.
   * @param resolve Function to resolve each Property being transferred. Default is identity.
   */
-  copy(other, resolve4 = COPY_IDENTITY) {
+  copy(other, resolve5 = COPY_IDENTITY) {
     for (let key3 in this[$attributes]) {
       let value = this[$attributes][key3];
       if (value instanceof GraphEdge)
@@ -2185,11 +2240,11 @@ var ALPHABET = "23456789abdegjkmnpqrvwxyzABDEGJKMNPQRVWXYZ", UNIQUE_RETRIES = 99
     for (let key3 in other[$attributes]) {
       let thisValue = this[$attributes][key3], otherValue = other[$attributes][key3];
       if (otherValue instanceof GraphEdge)
-        this[$immutableKeys].has(key3) ? thisValue.getChild().copy(resolve4(otherValue.getChild()), resolve4) : this.setRef(key3, resolve4(otherValue.getChild()), otherValue.getAttributes());
-      else if (otherValue instanceof RefSet || otherValue instanceof RefList) for (let ref of otherValue.values()) this.addRef(key3, resolve4(ref.getChild()), ref.getAttributes());
+        this[$immutableKeys].has(key3) ? thisValue.getChild().copy(resolve5(otherValue.getChild()), resolve5) : this.setRef(key3, resolve5(otherValue.getChild()), otherValue.getAttributes());
+      else if (otherValue instanceof RefSet || otherValue instanceof RefList) for (let ref of otherValue.values()) this.addRef(key3, resolve5(ref.getChild()), ref.getAttributes());
       else if (otherValue instanceof RefMap) for (let subkey of otherValue.keys()) {
         let ref = otherValue.get(subkey);
-        this.setRefMap(key3, subkey, resolve4(ref.getChild()), ref.getAttributes());
+        this.setRefMap(key3, subkey, resolve5(ref.getChild()), ref.getAttributes());
       }
       else isPlainObject(otherValue) ? this[$attributes][key3] = JSON.parse(JSON.stringify(otherValue)) : Array.isArray(otherValue) || otherValue instanceof ArrayBuffer || ArrayBuffer.isView(otherValue) ? this[$attributes][key3] = otherValue.slice() : this[$attributes][key3] = otherValue;
     }
@@ -3450,9 +3505,9 @@ var Animation = class extends ExtensibleProperty {
       children: new RefSet()
     });
   }
-  copy(other, resolve4 = COPY_IDENTITY) {
-    if (resolve4 === COPY_IDENTITY) throw new Error("Node cannot be copied.");
-    return super.copy(other, resolve4);
+  copy(other, resolve5 = COPY_IDENTITY) {
+    if (resolve5 === COPY_IDENTITY) throw new Error("Node cannot be copied.");
+    return super.copy(other, resolve5);
   }
   /**********************************************************************************************
   * Local transform.
@@ -3842,9 +3897,9 @@ var Animation = class extends ExtensibleProperty {
   getDefaults() {
     return Object.assign(super.getDefaults(), { children: new RefSet() });
   }
-  copy(other, resolve4 = COPY_IDENTITY) {
-    if (resolve4 === COPY_IDENTITY) throw new Error("Scene cannot be copied.");
-    return super.copy(other, resolve4);
+  copy(other, resolve5 = COPY_IDENTITY) {
+    if (resolve5 === COPY_IDENTITY) throw new Error("Scene cannot be copied.");
+    return super.copy(other, resolve5);
   }
   /**
   * Adds a {@link Node} to the Scene.
@@ -4023,12 +4078,12 @@ var Animation = class extends ExtensibleProperty {
   clone() {
     throw new Error("Root cannot be cloned.");
   }
-  copy(other, resolve4 = COPY_IDENTITY) {
-    if (resolve4 === COPY_IDENTITY) throw new Error("Root cannot be copied.");
-    this.set("asset", { ...other.get("asset") }), this.setName(other.getName()), this.setExtras({ ...other.getExtras() }), this.setDefaultScene(other.getDefaultScene() ? resolve4(other.getDefaultScene()) : null);
+  copy(other, resolve5 = COPY_IDENTITY) {
+    if (resolve5 === COPY_IDENTITY) throw new Error("Root cannot be copied.");
+    this.set("asset", { ...other.get("asset") }), this.setName(other.getName()), this.setExtras({ ...other.getExtras() }), this.setDefaultScene(other.getDefaultScene() ? resolve5(other.getDefaultScene()) : null);
     for (let extensionName of other.listRefMapKeys("extensions")) {
       let otherExtension = other.getExtension(extensionName);
-      this.setExtension(extensionName, resolve4(otherExtension));
+      this.setExtension(extensionName, resolve5(otherExtension));
     }
     return this;
   }
@@ -10197,9 +10252,9 @@ var MeshoptDecoder = (function() {
   function decodeWorker(count, size, source, mode, filter) {
     for (var worker = workers[0], i = 1; i < workers.length; ++i)
       workers[i].pending < worker.pending && (worker = workers[i]);
-    return new Promise(function(resolve4, reject) {
+    return new Promise(function(resolve5, reject) {
       var data = new Uint8Array(source), id = ++requestId;
-      worker.pending += count, worker.requests[id] = { resolve: resolve4, reject }, worker.object.postMessage({ id, count, size, source: data, mode, filter }, [data.buffer]);
+      worker.pending += count, worker.requests[id] = { resolve: resolve5, reject }, worker.object.postMessage({ id, count, size, source: data, mode, filter }, [data.buffer]);
     });
   }
   function workerProcess(event) {
@@ -11045,7 +11100,7 @@ var REPEAT = 4, WHOLE = 0.75, FLAT = /* @__PURE__ */ new Set(["pavement", "aspha
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[r + 4] * b[c * 4 + 1] + a[r + 8] * b[c * 4 + 2] + a[r + 12] * b[c * 4 + 3];
   return o;
 }, compose = ([x, y, z], [a, b, c, w], [i, j, k]) => [(1 - 2 * (b * b + c * c)) * i, 2 * (a * b + w * c) * i, 2 * (a * c - w * b) * i, 0, 2 * (a * b - w * c) * j, (1 - 2 * (a * a + c * c)) * j, 2 * (b * c + w * a) * j, 0, 2 * (a * c + w * b) * k, 2 * (b * c - w * a) * k, (1 - 2 * (a * a + b * b)) * k, 0, x, y, z, 1], io;
-async function open2() {
+async function open3() {
   return io || (await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready, MeshoptSimplifier.ready]), io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ "meshopt.decoder": MeshoptDecoder, "meshopt.encoder": MeshoptEncoder }));
 }
 function flatten(prim, m) {
@@ -11123,7 +11178,7 @@ var merge = (list) => {
   let [index] = MeshoptSimplifier.simplify(g.index, g.pos, 3, Math.floor(g.index.length / 3 * share2) * 3, error, ["ErrorAbsolute", "Permissive", "Prune"]);
   return index.length ? pick(g, index) : null;
 };
-async function pack(list, at, { doc = new Document(), shapes } = {}) {
+async function pack2(list, at, { doc = new Document(), shapes } = {}) {
   let buffer = doc.getRoot().listBuffers()[0] ?? doc.createBuffer(), scene = doc.createScene(), materials = new Map(doc.getRoot().listMaterials().map((m) => [m.getName(), m]));
   doc.getRoot().setDefaultScene(scene), doc.createExtension(KHRMeshQuantization).setRequired(!0), doc.createExtension(EXTMeshoptCompression).setRequired(!0).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
   let look = (m) => {
@@ -11154,7 +11209,7 @@ async function pack(list, at, { doc = new Document(), shapes } = {}) {
   }
   return { doc, scene };
 }
-var bytes = async (doc) => (await open2()).writeBinary(doc);
+var bytes = async (doc) => (await open3()).writeBinary(doc);
 async function colours(textures) {
   let out = /* @__PURE__ */ new Map();
   if (!textures.length) return out;
@@ -11223,20 +11278,20 @@ async function widen(sectors, { looks, shapes, size, save: save2 }) {
     let level = { size: S, sectors: [] }, next = /* @__PURE__ */ new Map();
     for (let [id, { list, box }] of tiles) {
       let g = coarse(list, S / 400);
-      level.sectors.push({ id, box, ...g ? { ...await save2(`wide/${S}_${id}.glb`, await bytes((await pack([g], corner(id, S))).doc)), triangles: g.index.length / 3 } : {} });
+      level.sectors.push({ id, box, ...g ? { ...await save2(`wide/${S}_${id}.glb`, await bytes((await pack2([g], corner(id, S))).doc)), triangles: g.index.length / 3 } : {} });
       let up = key2(...corner(id, S).map((v) => v + 1e-6), S * 2), t = next.get(up) ?? { list: [], box: empty() };
       g && t.list.push(g), both(t.box, box), next.set(up, t);
     }
     if (wide.push(level), tiles = next, S >= span || level.sectors.length === 1) return wide;
   }
 }
-var saver = (out) => async (name, data) => (await writeFile3(join5(out, name), data), { file: name, bytes: data.length ?? Buffer.byteLength(data) });
+var saver = (out) => async (name, data) => (await writeFile4(join6(out, name), data), { file: name, bytes: data.length ?? Buffer.byteLength(data) });
 async function widenWorld(file, { say = () => {
 } } = {}) {
-  let read3 = await open2(), out = dirname2(file), world = JSON.parse(await readFile5(file, "utf8"));
+  let read3 = await open3(), out = dirname3(file), world = JSON.parse(await readFile6(file, "utf8"));
   if (world.format !== "sectors") throw new Error(`${file} is not a world made of sectors.`);
   let load2 = async (name, [x, z] = [0, 0]) => {
-    let d = await read3.read(join5(out, name)), list = [];
+    let d = await read3.read(join6(out, name)), list = [];
     return (d.getRoot().getDefaultScene() ?? d.getRoot().listScenes()[0]).traverse((n) => {
       for (let p of n.getMesh()?.listPrimitives() ?? []) {
         let m = [...n.getWorldMatrix()];
@@ -11245,7 +11300,7 @@ async function widenWorld(file, { say = () => {
         g && list.push(g);
       }
     }), { d, list };
-  }, kit = (await read3.read(join5(out, world.kit))).getRoot(), looks = kit.listMaterials(), named = new Map(looks.map((m) => [m.getName(), m])), shapes = /* @__PURE__ */ new Map();
+  }, kit = (await read3.read(join6(out, world.kit))).getRoot(), looks = kit.listMaterials(), named = new Map(looks.map((m) => [m.getName(), m])), shapes = /* @__PURE__ */ new Map();
   for (let n of (kit.getDefaultScene() ?? kit.listScenes()[0]).listChildren()) if (!n.getName().startsWith("look:")) {
     let meshes = [];
     n.traverse((c) => {
@@ -11263,14 +11318,14 @@ async function widenWorld(file, { say = () => {
   for (let s of world.sectors) {
     let g = s.far ?? s.near, list = g ? (await load2(g.file, corner(s.id, world.size))).list : [];
     for (let x of list) x.material = named.get(x.material?.getName()) ?? x.material;
-    sectors.push({ id: s.id, box: s.box, far: list, props: s.data ? JSON.parse(await readFile5(join5(out, s.data.file), "utf8")).props ?? [] : [] });
+    sectors.push({ id: s.id, box: s.box, far: list, props: s.data ? JSON.parse(await readFile6(join6(out, s.data.file), "utf8")).props ?? [] : [] });
   }
-  return await rm4(join5(out, "wide"), { recursive: !0, force: !0 }), await mkdir3(join5(out, "wide"), { recursive: !0 }), say("Building the wide world..."), world.wide = await widen(sectors, { looks, shapes, size: world.size, save: saver(out) }), await writeFile3(file, JSON.stringify(world)), { world };
+  return await rm5(join6(out, "wide"), { recursive: !0, force: !0 }), await mkdir4(join6(out, "wide"), { recursive: !0 }), say("Building the wide world..."), world.wide = await widen(sectors, { looks, shapes, size: world.size, save: saver(out) }), await writeFile4(file, JSON.stringify(world)), { world };
 }
 async function cut2(file, out, { size = 64, say = () => {
 } } = {}) {
   if (!(size >= 8 && size <= 2048)) throw new Error("--size is the side of a sector in metres, from 8 to 2048.");
-  let read3 = await open2(), beside = (s) => file.replace(/\.gl(b|tf)$/i, s), doc = await read3.read(file), root = doc.getRoot(), scene = root.getDefaultScene() ?? root.listScenes()[0];
+  let read3 = await open3(), beside = (s) => file.replace(/\.gl(b|tf)$/i, s), doc = await read3.read(file), root = doc.getRoot(), scene = root.getDefaultScene() ?? root.listScenes()[0];
   if (!scene) throw new Error(`${file} has no scene.`);
   let low = existsSync3(beside("-far.glb")) ? await read3.read(beside("-far.glb")) : null, lowScene = low && (low.getRoot().getDefaultScene() ?? low.getRoot().listScenes()[0]), info = scene.getExtras(), map = !!info.latitude, sectors = /* @__PURE__ */ new Map(), at = (id) => (sectors.has(id) || sectors.set(id, { id, near: [], far: [], data: { solids: [], props: [], places: [] } }), sectors.get(id)), put = (level, g) => {
     for (let [id, part] of split(g, size)) at(id)[level].push(part);
@@ -11346,14 +11401,14 @@ async function cut2(file, out, { size = 64, say = () => {
     e.box && (solids++, at(key2(p[0], p[2], size)).data.solids.push({ name: n.getName(), ...e, position: p.map((v) => round(v)), rotation: n.getRotation().map((v) => round(v, 1e5)) }));
   }
   if (existsSync3(beside("-places.json"))) {
-    let all = JSON.parse(await readFile5(beside("-places.json"), "utf8"));
+    let all = JSON.parse(await readFile6(beside("-places.json"), "utf8"));
     for (let p of Array.isArray(all) ? all : all.places ?? []) {
       let q = p.at ?? p.position ?? p.ring?.[0];
       q && at(key2(q[0], q[q.length > 2 ? 2 : 1], size)).data.places.push(p);
     }
   }
   for (let d of ["near", "far", "wide", "data"])
-    await rm4(join5(out, d), { recursive: !0, force: !0 }), await mkdir3(join5(out, d), { recursive: !0 });
+    await rm5(join6(out, d), { recursive: !0, force: !0 }), await mkdir4(join6(out, d), { recursive: !0 });
   let world = { format: "sectors", version: 1, size, kit: "kit.glb", levels: ["near", "far"], info, sectors: [] }, save2 = saver(out);
   say(`Writing ${sectors.size} sectors...`);
   for (let s of [...sectors.values()].sort((a, b) => a.id < b.id ? -1 : 1)) {
@@ -11363,13 +11418,13 @@ async function cut2(file, out, { size = 64, say = () => {
       for (let i = 0; i < 8; i++) grow(box, ...point(m, h.box[i & 1 ? 3 : 0], h.box[i & 2 ? 4 : 1], h.box[i & 4 ? 5 : 2]));
     }
     Number.isFinite(box[0]) || box.splice(0, 6, x, 0, z, x + size, 0, z + size), s.box = entry.box = tight(box);
-    for (let level of ["near", "far"]) s[level].length && (entry[level] = { ...await save2(`${level}/${s.id}.glb`, await bytes((await pack(s[level], [x, z])).doc)), triangles: triangles(s[level]) });
+    for (let level of ["near", "far"]) s[level].length && (entry[level] = { ...await save2(`${level}/${s.id}.glb`, await bytes((await pack2(s[level], [x, z])).doc)), triangles: triangles(s[level]) });
     Object.values(s.data).some((l) => l.length) && (entry.data = await save2(`data/${s.id}.json`, JSON.stringify(s.data))), world.sectors.push(entry);
   }
   let looks = /* @__PURE__ */ new Map();
   for (let m of [...root.listMaterials(), ...low?.getRoot().listMaterials() ?? []]) looks.has(m.getName()) || looks.set(m.getName(), m);
   sectors.size > 4 && (say("Building the wide world..."), world.wide = await widen([...sectors.values()].map((s) => ({ ...s, props: s.data.props })), { looks: [...looks.values()], shapes, size, save: save2 }));
-  let { scene: shelf } = await pack([], [0, 0], { doc: clear(doc), shapes: [...shapes].flatMap(([k, s]) => [[k, { meshes: s.meshes, size: round(s.big) }], ...s.far?.length ? [[`${k}-far`, { meshes: s.far }]] : []]) });
+  let { scene: shelf } = await pack2([], [0, 0], { doc: clear(doc), shapes: [...shapes].flatMap(([k, s]) => [[k, { meshes: s.meshes, size: round(s.big) }], ...s.far?.length ? [[`${k}-far`, { meshes: s.far }]] : []]) });
   return stock(doc, shelf, looks, map), world.kitBytes = (await save2("kit.glb", await bytes(doc))).bytes, left.length && (world.left = left), await save2("world.json", JSON.stringify(world)), { world, props: props.length, shapes: shapes.size, solids, meshes: [...uses.values()].reduce((a, b) => a + b, 0), bytes: readFileSync2(file).length, name: basename(file), left };
 }
 function clear(doc) {
@@ -11395,15 +11450,15 @@ function stock(doc, scene, looks, map) {
 
 // src/install.mjs
 import { existsSync as existsSync4 } from "node:fs";
-import { copyFile, mkdir as mkdir4 } from "node:fs/promises";
-import { join as join6, resolve as resolve2 } from "node:path";
+import { copyFile, mkdir as mkdir5 } from "node:fs/promises";
+import { join as join7, resolve as resolve3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-var FILES = ["sectors.js", "three.js", "pilot.js", "kimpact.js"], from = fileURLToPath2(new URL("../web/", import.meta.url));
+var FILES = ["district.js", "archive.js", "view.js", "sectors.js", "three.js", "pilot.js", "kimpact.js"], from = fileURLToPath2(new URL("../web/", import.meta.url));
 async function install(folder) {
   if (!folder || !existsSync4(folder)) throw new Error("Where are the sources of the game? Give a folder that exists, like src.");
-  let to = join6(resolve2(folder), "ferret");
-  await mkdir4(to, { recursive: !0 });
-  for (let f of FILES) await copyFile(join6(from, f), join6(to, f));
+  let to = join7(resolve3(folder), "ferret");
+  await mkdir5(to, { recursive: !0 });
+  for (let f of FILES) await copyFile(join7(from, f), join7(to, f));
   return `Written to ${to}: ${FILES.join(", ")}. The game needs three.js r160 or newer.`;
 }
 
@@ -11414,6 +11469,7 @@ var HELP = `ferret: finds what slows a game down and proves that a fix helped
   check                      after a change: old and new version side by side
   check --first              the same, against the very first version
   keep                       accept the change: the next check compares with it
+  pack <world.json> --out <directory>   write a compressed, range-readable map
   cut <model.glb>            cut a big map into sectors that load around the player, with lighter versions for the distance
         --out <folder>       where to write (default: a folder next to the model)      --size 64  side of a sector in metres
   cut <world.json>           add the far distance to a world that is already in sectors
@@ -11430,12 +11486,12 @@ Options for hunt:  --route <file.json>  what the player does (kept for check)
                    --isolate            headers for games that need shared memory
 Set FERRET_BROWSER to use a certain browser.`;
 async function withGame(game, show, work) {
-  let local = !/^https?:/.test(game.target), site = local ? await serve(game.target, { isolate: game.isolate }) : null, browser = await launch({ show, ...game.view });
-  try {
-    return await work(browser, { ...game, url: site?.url ?? game.target, route: readRoute(game.routeFile) });
-  } finally {
-    await browser.stop(), site?.stop();
-  }
+  let route = readRoute(game.routeFile), local = !/^https?:/.test(game.target), site = local ? await serve(game.target, { isolate: game.isolate }) : null;
+  return session(
+    site,
+    () => launch({ show, ...game.view }),
+    (browser) => work(browser, { ...game, url: site?.url ?? game.target, route })
+  );
 }
 function summary({ world: w, props, shapes, solids, meshes, bytes: bytes2, name, left }, out) {
   let sum2 = (k, f) => w.sectors.reduce((s, x) => s + (x[k]?.[f] ?? 0), 0), xs = w.sectors.map((s) => s.id.split("_").map(Number)), span = (i) => (Math.max(...xs.map((x) => x[i])) - Math.min(...xs.map((x) => x[i])) + 1) * w.size, near = sum2("near", "triangles"), lines = [
@@ -11450,17 +11506,22 @@ function summary({ world: w, props, shapes, solids, meshes, bytes: bytes2, name,
 }
 async function main(argv, say = console.log) {
   let { values: o, positionals: [cmd, target, second] } = parseArgs({ args: argv, allowPositionals: !0, options: { route: { type: "string" }, phone: { type: "boolean" }, size: { type: "string" }, scale: { type: "string" }, spots: { type: "string" }, seconds: { type: "string" }, show: { type: "boolean" }, isolate: { type: "boolean" }, out: { type: "string" }, first: { type: "boolean" }, json: { type: "boolean" }, help: { type: "boolean" } } });
-  if (o.help || !["hunt", "check", "keep", "frames", "cut", "install"].includes(cmd))
+  if (o.help || !["hunt", "check", "keep", "frames", "cut", "pack", "install"].includes(cmd))
     return say(HELP), o.help || !cmd ? 0 : 1;
   if (cmd === "install")
     return say(await install(target)), 0;
+  if (cmd === "pack") {
+    if (!target || !o.out) throw Error("Give a world.json and --out directory");
+    let result = await pack(target, o.out);
+    return say(JSON.stringify(result)), 0;
+  }
   if (cmd === "cut") {
     if (!target || !existsSync5(target)) throw new Error("Which map? Give a .glb or .gltf file, or a world.json.");
     if (/\.json$/i.test(target)) {
-      let { world: w } = await widenWorld(resolve3(target), { say });
+      let { world: w } = await widenWorld(resolve4(target), { say });
       return say(`Done: ${w.wide.map((l) => `${l.sectors.length} tiles of ${l.size} m`).join(", ")}`), 0;
     }
-    let out = resolve3(o.out ?? target.replace(/\.gl(b|tf)$/i, "-world")), size = Number(o.size ?? 64), r2 = await cut2(resolve3(target), out, { size, say });
+    let out = resolve4(o.out ?? target.replace(/\.gl(b|tf)$/i, "-world")), size = Number(o.size ?? 64), r2 = await cut2(resolve4(target), out, { size, say });
     return say(summary(r2, out)), 0;
   }
   let old = await load("game.json");
@@ -11493,14 +11554,14 @@ ${explain(c2)}`);
 ${explain(c)}`), 0;
   }
   let game = { ...target ? {} : old };
-  if (target && (game.target = /^https?:/.test(target) ? target : /^localhost[:/]/.test(target) ? `http://${target}` : resolve3(target)), !game.target) throw new Error("Which game? Give its address, like http://localhost:5173, or the folder with index.html.");
-  if (game.godot = !/^https?:/.test(game.target) && existsSync5(join7(game.target, "project.godot")), !game.godot && !/^https?:/.test(game.target) && !(existsSync5(game.target) && statSync(game.target).isDirectory() && existsSync5(join7(game.target, "index.html")))) throw new Error(`${game.target} has no index.html. If the game needs building, start its dev server and give the address.`);
+  if (target && (game.target = /^https?:/.test(target) ? target : /^localhost[:/]/.test(target) ? `http://${target}` : resolve4(target)), !game.target) throw new Error("Which game? Give its address, like http://localhost:5173, or the folder with index.html.");
+  if (game.godot = !/^https?:/.test(game.target) && existsSync5(join8(game.target, "project.godot")), !game.godot && !/^https?:/.test(game.target) && !(existsSync5(game.target) && statSync(game.target).isDirectory() && existsSync5(join8(game.target, "index.html")))) throw new Error(`${game.target} has no index.html. If the game needs building, start its dev server and give the address.`);
   if (game.view = o.phone ? PHONE : game.view ?? { width: 1280, height: 720, scale: 1 }, o.size) {
     let m = o.size.match(/^(\d+)x(\d+)$/);
     if (!m) throw new Error("--size looks like 1280x720");
     game.view = { ...game.view, width: +m[1], height: +m[2] };
   }
-  if (o.scale && (game.view = { ...game.view, scale: Number(o.scale) }), o.route ? game.routeFile = resolve3(o.route) : !game.routeFile && existsSync5(join7(HOME, "route.json")) && (game.routeFile = resolve3(HOME, "route.json")), game.isolate = o.isolate ?? game.isolate ?? !1, game.show = o.show ?? game.show ?? !1, game.epoch = old?.epoch ?? Date.now(), game.spots = Math.min(6, Math.max(1, Number(o.spots ?? 3))), game.seconds = Number(o.seconds ?? 90), readRoute(game.routeFile), await save("game.json", game), await drop("after", "godot-after", ...old && old.target !== game.target ? ["first", "godot-first", "before", "godot-before"] : []), game.godot) {
+  if (o.scale && (game.view = { ...game.view, scale: Number(o.scale) }), o.route ? game.routeFile = resolve4(o.route) : !game.routeFile && existsSync5(join8(HOME, "route.json")) && (game.routeFile = resolve4(HOME, "route.json")), game.isolate = o.isolate ?? game.isolate ?? !1, game.show = o.show ?? game.show ?? !1, game.epoch = old?.epoch ?? Date.now(), game.spots = Math.min(6, Math.max(1, Number(o.spots ?? 3))), game.seconds = Number(o.seconds ?? 90), readRoute(game.routeFile), await save("game.json", game), await drop("after", "godot-after", ...old && old.target !== game.target ? ["first", "godot-first", "before", "godot-before"] : []), game.godot) {
     let r2 = await huntGodot({ ...game, route: readRoute(game.routeFile) }, say), text2 = reportGodot(r2, game);
     return await save("hunt.txt", text2), say(`
 ${text2}`), 0;

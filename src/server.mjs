@@ -12,6 +12,14 @@ export async function serve(dir, { isolate = false } = {}) {
       let p = await realpath(join(root, decodeURIComponent(new URL(q.url, 'http://x').pathname)))
       if ((await stat(p)).isDirectory()) p = await realpath(join(p, 'index.html'))
       if (p !== root && !p.startsWith(root + sep)) throw 0
+      if (p.endsWith('.pack') && q.headers.range) {
+        const size = (await stat(p)).size, match = /^bytes=(\d+)-(\d+)$/.exec(q.headers.range)
+        const start = Number(match?.[1]), end = Number(match?.[2])
+        if (!match || start > end || end >= size) return s.writeHead(416, {'Content-Range': 'bytes */' + size}).end()
+        s.writeHead(206, {'Accept-Ranges':'bytes','Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length':end-start+1})
+        createReadStream(p,{start,end}).on('error',()=>s.destroy()).pipe(s)
+        return
+      }
       s.writeHead(200, { 'content-type': TYPES[extname(p).slice(1).toLowerCase()] ?? 'application/octet-stream', 'content-length': (await stat(p)).size, 'cache-control': 'no-store', ...(isolate ? { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'credentialless' } : {}) })
       createReadStream(p).on('error', () => s.destroy()).pipe(s)
     } catch { s.writeHead(404).end() }

@@ -151,3 +151,19 @@ You do not need them, Claude runs them for you.
 Not tested yet: a computer with a real graphics card, macOS and Windows, WebGPU drawing to the screen, Babylon and Unity web builds. The sectors were not tried on a phone. Tested with three.js r188, Phaser, canvas 2D and Godot 4.6, all without a graphics card.
 
 [Changes](CHANGELOG.md) · [Security](SECURITY.md) · [Sources and licences](NOTICE.md) · [MIT](LICENSE)
+
+## Local checks
+
+With Node.js 24, run `npm ci`, then `npm run lint`, `npm run types` and `npm test`. Run `npm run format` to apply Prettier to source and test files. The checks workflow is manual only.
+
+The declarations in `types/` mirror `web/`. Copy the matching declaration files alongside the JavaScript modules in a TypeScript game. Run `npm run types` after changing the web API.
+
+[Próbna Street](examples/town/README.md) combines a cobblecat map, ferret streaming, kimpact physics and ruckus gameplay. Run `npm run test:town` with the sibling projects present. When a sector loses collision data, `ready(x,z)` stays false while retries continue. Call `world.sectors.retryData()` to retry immediately after reconnecting.
+
+## Compressed worlds and visibility
+
+Run `node dist/ferret.mjs pack path/to/world.json --out path/to/packed` with a separate output directory. Serve the resulting world.json and its matching .pack together. The server must support byte ranges, return HTTP 206 and expose Content-Range for cross-origin loads. Serve the archive as binary without an extra content encoding. Each member has independent gzip compression. A worker inflates requested members when available. The HTTP demo includes a loopback server and a bounded cache of compressed members.
+
+openWorld uses conservative streaming margins and exact frame-by-frame frustum tests. Geometry outside the camera can be preloaded, while collision data remains available behind the player. Occlusion queries can suppress hidden groups. A partly visible mesh still submits its triangles. The device budget estimates sector allocations and does not include the entire browser heap or GPU memory. Save changed object transforms with world.saveProps(). Pass the result to world.restoreProps() before the first sector update.
+
+Run `node bench/visibility.mjs` to compare a 900-sector route. The six-project demo includes BetterNPC and Sentinel.
