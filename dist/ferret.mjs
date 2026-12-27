@@ -11453,7 +11453,7 @@ import { existsSync as existsSync4 } from "node:fs";
 import { copyFile, mkdir as mkdir5 } from "node:fs/promises";
 import { join as join7, resolve as resolve3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-var FILES = ["district.js", "archive.js", "view.js", "sectors.js", "three.js", "pilot.js", "kimpact.js"], from = fileURLToPath2(new URL("../web/", import.meta.url));
+var FILES = ["district.js", "archive.js", "view.js", "sectors.js", "foliage.js", "graphics.js", "batch.js", "three.js", "pilot.js", "kimpact.js"], from = fileURLToPath2(new URL("../web/", import.meta.url));
 async function install(folder) {
   if (!folder || !existsSync4(folder)) throw new Error("Where are the sources of the game? Give a folder that exists, like src.");
   let to = join7(resolve3(folder), "ferret");

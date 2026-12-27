@@ -1,3 +1,4 @@
+import { graphicsDefaults } from './graphics.js'
 import { Frustum, Matrix4, Sphere, Vector3 } from 'three'
 
 // Test a sector's actual bounds, including any geometry crossing the tile edges.
@@ -47,7 +48,7 @@ export function viewVolume() {
 export function deviceBudget(device = globalThis.navigator) {
   const mobile = device?.maxTouchPoints > 0 || /Android|iPhone|iPad/i.test(device?.userAgent ?? '')
   const gb = device?.deviceMemory
-  if (gb && gb <= 2) return { memory: 112e6, loads: 2, budget: 1, end: 240 }
-  if (mobile || !gb) return { memory: 192e6, loads: 3, budget: 1.5, end: 400 }
-  return { memory: gb >= 8 ? 512e6 : 320e6, loads: 6, budget: 2, end: 900 }
+  if (gb && gb <= 2) return { memory: 112e6, loads: 2, budget: 1, end: graphicsDefaults.distance }
+  if (mobile || !gb) return { memory: 192e6, loads: 3, budget: 1.5, end: graphicsDefaults.distance }
+  return { memory: gb >= 8 ? 512e6 : 320e6, loads: 6, budget: 2, end: graphicsDefaults.distance }
 }

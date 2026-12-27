@@ -168,3 +168,6 @@ export class Sectors {
   get missing() { return this.dirty || !this.planned ? Math.max(1, this.waiting) : this.waiting }
   dispose() { for (const s of [...this.slots.values()]) { s.stop?.abort(); this.free(s) } this.known?.clear(); this.split.clear(); this.close.clear(); this.queue.length = 0; if (this.work) this.work.length = 0; this.gone = true }
 }
+export { foliageStream, instanceClipper, species } from './foliage.js'
+export { graphicsSettings, graphicsDefaults } from './graphics.js'
+export { staticPage } from './batch.js'

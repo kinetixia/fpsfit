@@ -1,4 +1,4 @@
-// Chooses how the world is drawn while the game runs: sharpness, how far everything is drawn in full, shadows, skipping hidden sectors, and any switch of your own.
+// With adaptiveVisuals enabled, tunes rendering while the game runs: sharpness, how far everything is drawn in full, shadows, skipping hidden sectors, and any switch of your own.
 // It does not follow a table of graphics cards. It changes one thing, measures, and takes it back when it did not help in this place on this device.
 //   const pilot = new Pilot({ renderer, world, goal: 60 })
 //   every frame instead of renderer.render(scene, camera):     pilot.draw(() => renderer.render(scene, camera))
@@ -7,13 +7,13 @@ const middle = a => { const s = [...a].sort((x, y) => x - y); return s[s.length 
 const WINDOW = 36
 
 export class Pilot {
-  constructor({ renderer = null, world = null, goal = 60, switches = [], pixels = null, shadows = true, remember = 'ferret-pilot', now = () => performance.now(), onChange = null } = {}) {
+  constructor({ renderer = null, world = null, goal = 60, switches = [], pixels = null, adaptiveVisuals = false, shadows = true, remember = 'ferret-pilot', now = () => performance.now(), onChange = null } = {}) {
     Object.assign(this, { renderer, world, goal, remember, now, onChange })
     const base = renderer?.getPixelRatio?.() ?? 1, reach = world ? { ...world.reach } : null
     this.switches = [
-      ...(renderer ? [{ name: 'sharpness', steps: [1, 0.85, 0.72, 0.6, 0.5].map(v => v * base), set: pixels ?? (v => renderer.setPixelRatio(v)), helps: 'gpu', loss: 3 }] : []),
-      ...(shadows && renderer?.shadowMap?.enabled && renderer.shadowMap.autoUpdate ? [{ name: 'shadows', steps: [1, 2, 4], set: v => { this.shade = v; renderer.shadowMap.autoUpdate = v === 1 }, helps: 'both', loss: 1.5 }] : []),
-      ...(world ? [
+      ...(adaptiveVisuals && renderer ? [{ name: 'sharpness', steps: [1, 0.85, 0.72, 0.6, 0.5].map(v => v * base), set: pixels ?? (v => renderer.setPixelRatio(v)), helps: 'gpu', loss: 3 }] : []),
+      ...(adaptiveVisuals && shadows && renderer?.shadowMap?.enabled && renderer.shadowMap.autoUpdate ? [{ name: 'shadows', steps: [1, 2, 4], set: v => { this.shade = v; renderer.shadowMap.autoUpdate = v === 1 }, helps: 'both', loss: 1.5 }] : []),
+      ...(adaptiveVisuals && world ? [
         { name: 'full detail', steps: [1.6, 1.25, 1, 0.75, 0.5, 0.35].map(v => v * reach.near), start: 2, set: v => { world.reach.near = v; world.sectors.dirty = true }, helps: 'both', loss: 2 },
         { name: 'far detail', steps: [3, 2.4, 2, 1.6, 1.2].map(v => v * reach.fine / 2), start: 2, set: v => { world.reach.fine = v; world.sectors.dirty = true }, helps: 'both', loss: 1.5 },
         { name: 'small objects', steps: [1.5, 1, 0.7, 0.45], start: 1, set: v => { world.props.reach = v; world.refresh() }, helps: 'both', loss: 1 },
@@ -22,12 +22,11 @@ export class Pilot {
     ].map(s => ({ helps: 'both', loss: 1, start: 0, ...s }))
     this.scenes = new Map(); this.scene = 'street'; this.cpu = []; this.gpu = []; this.gap = []; this.last = null; this.trial = null; this.calm = 0; this.slow = 0; this.patience = 1; this.skip = 20; this.frame = 0; this.shade = 1; this.log = []; this.timers = []; this.hide = !!world?.hidden
     this.gl = renderer?.isWebGLRenderer ? renderer.getContext() : null; this.clock = this.gl?.getExtension('EXT_disjoint_timer_query_webgl2') ?? null
-    this.levels = this.first(); this.load(); this.apply(true)
+    this.levels = this.first(); if (remember) this.load(); this.apply(true)
   }
   // Where to begin before anything was measured.
   first() {
-    const nav = globalThis.navigator, weak = (globalThis.matchMedia?.('(pointer:coarse)').matches ? 1 : 0) + ((nav?.hardwareConcurrency ?? 8) <= 4 ? 1 : 0) + ((nav?.deviceMemory ?? 8) <= 4 ? 1 : 0)
-    return Object.fromEntries(this.switches.map(s => [s.name, Math.min(s.steps.length - 1, s.start + (weak > 1 ? 1 : 0))]))
+    return Object.fromEntries(this.switches.map(s => [s.name, Math.min(s.steps.length - 1, s.start)]))
   }
   state(name = this.scene) { if (!this.scenes.has(name)) this.scenes.set(name, { levels: { ...this.levels }, gain: {}, rest: {} }); return this.scenes.get(name) }
   apply(all = false) { const { levels } = this.state(); for (const s of this.switches) if (all || levels[s.name] !== this.levels[s.name]) s.set(s.steps[levels[s.name]]); this.levels = { ...levels } }

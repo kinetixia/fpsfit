@@ -123,3 +123,6 @@ export class Sectors {
     get missing(): number;
     dispose(): void;
 }
+export { staticPage } from "./batch.js";
+export { foliageStream, instanceClipper, species } from "./foliage.js";
+export { graphicsSettings, graphicsDefaults } from "./graphics.js";

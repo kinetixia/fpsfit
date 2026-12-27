@@ -88,7 +88,7 @@ Ask, for example, "the city is too big, load it in sectors". ferret cuts the map
 - **No holes.** A square is swapped only when the next one is ready. The ones ahead of a fast car are loaded first.
 - **What stands behind houses is not drawn.** The graphics card itself says what it cannot see. Shadows stay.
 - **Memory stays within a limit.** Squares left behind are freed.
-- **The drawing mode chooses itself.** While the game runs, ferret lowers or raises sharpness, distances and shadows, measures, and takes back what did not help on this device.
+- **The player chooses the graphics.** Pilot reports timing. Automatic visual changes require an explicit opt-in. The same saved settings work across input types.
 
 A test city of 3.5 by 4.5 km, 3780 squares, seen from the street:
 
@@ -173,3 +173,9 @@ Run `node bench/visibility.mjs` to compare a 900-sector route. The six-project d
 In `web/sectors.js`, pass `frame` and optionally `idleSeconds: 2.5` to Sectors. A Sentinel FramePacer or a shared object with `level` from 1 to 3 works. Limit loading to two concurrent requests and one at level 3. Pending builders also count toward the queue limit. The idle timeout frees unused ready sectors. Visible sectors remain resident. Arrange for generator cleanup in a finally block when work falls outside the current plan. Leave both options unset for the usual cache policy.
 
 The same options work in `openWorld` from `web/three.js`. For streamed Cobblecat towns pass its named `packetize` export as a function, for example `openWorld(url, {scene, camera, renderer, frame, idleSeconds: 2.5, packetize})`. Ferret applies it once during preparation of each eligible unshared mesh. No dependency is required when the option is omitted.
+
+### Consistent graphics
+
+Both skills require the same visual defaults on phones and computers. Pilot only adjusts the built-in visual controls if explicitly constructed with `adaptiveVisuals: true`. Custom switches remain under host control. Keep them limited to background scheduling. Import `graphicsSettings` from `sectors.js`, call `subscribe(apply)` for the first frame and later changes, and use `change({ shadows: true })` or `reset()` from the settings menu. The return value of subscribe removes the listener. Storage is optional. The same module exports `foliageStream`, `species` and `instanceClipper` for paged vegetation and camera-specific instance selection.
+
+Use `staticPage(THREE, scene, vertexCapacity, indexCapacity)` for static opaque tiles in world coordinates with the same material and layers. Use `page.show(mesh, true)` on entry, `page.show(mesh, false)` on exit, then dispose the source geometry when evicted. Overflow uses separate meshes. Release the page with `page.dispose()` at shutdown. A page picks visible ranges per camera, including optional Cobblecat packet selectors. Do not mutate a resident tile.

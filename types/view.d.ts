@@ -9,5 +9,5 @@ export function deviceBudget(device?: Navigator): {
     memory: number;
     loads: number;
     budget: number;
-    end: number;
+    end: 320;
 };

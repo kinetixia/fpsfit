@@ -5,6 +5,11 @@ description: "Find and fix what makes a browser game or an ordinary game slow. P
 
 # Hunt for what slows a game down
 
+## Required visual parity
+
+Keep one scene, assets, materials, lighting, draw distance, LOD thresholds, vegetation and NPC detail on touch and desktop. Never infer quality from user agent, screen size, pointer, benchmark or device name. Give players the same saved Graphics settings (shadows, effects, grass, distance), same defaults and reset on every device. Do not silently override choices after a slow frame or reload. If a capability is unavailable, explain it in Settings. Device-specific changes are for controls, frame pacing, memory and scheduling only. Prefer pixel ratio 1 on both, cap phone presentation at 30 fps independently of simulation. Profile actual draw calls, cull sectors and batch repeated meshes before reducing detail. Verify identical settings and camera across both input modes, then toggle each option and check persistence. Report any difference.
+
+
 Command: `node "${CLAUDE_PLUGIN_ROOT}/dist/ferret.mjs"`, run in the game's project folder. It needs Chrome, Edge, Brave or Chromium, or Godot 4 for a Godot project. Never optimise by guessing. Measure, change one thing, check, keep or undo.
 
 ## 1. Hunt
@@ -71,3 +76,5 @@ Unity and Unreal: hunt a Unity web build, or let the user record the same route 
 Roblox is another job, use `rocore` if it is installed.
 
 `.ferret/` holds a recording of the game and git ignores it. Do not commit it or quote its files, it can contain what the game's server sent.
+
+With Ruckus use CrowdBudget with the same maxNear and no frame option. With Ferret use graphicsSettings and keep Pilot adaptiveVisuals off. Do not copy a temporary quality change from a profiling trial into the game.

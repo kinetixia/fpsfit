@@ -1,10 +1,11 @@
 export class Pilot {
-    constructor({ renderer, world, goal, switches, pixels, shadows, remember, now, onChange }?: {
+    constructor({ renderer, world, goal, switches, pixels, adaptiveVisuals, shadows, remember, now, onChange }?: {
         renderer?: any;
         world?: any;
         goal?: number;
         switches?: any[];
         pixels?: any;
+        adaptiveVisuals?: boolean;
         shadows?: boolean;
         remember?: string;
         now?: () => number;

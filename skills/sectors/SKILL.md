@@ -5,6 +5,11 @@ description: "Make a big or endless world run in a three.js game: cuts a map int
 
 # A world without an end
 
+## Required visual parity
+
+Keep one scene, assets, materials, lighting, draw distance, LOD thresholds, vegetation and NPC detail on touch and desktop. Never infer quality from user agent, screen size, pointer, benchmark or device name. Give players the same saved Graphics settings (shadows, effects, grass, distance), same defaults and reset on every device. Do not silently override choices after a slow frame or reload. If a capability is unavailable, explain it in Settings. Device-specific changes are for controls, frame pacing, memory and scheduling only. Prefer pixel ratio 1 on both, cap phone presentation at 30 fps independently of simulation. Profile actual draw calls, cull sectors and batch repeated meshes before reducing detail. Verify identical settings and camera across both input modes, then toggle each option and check persistence. Report any difference.
+
+
 Command: `node "${CLAUDE_PLUGIN_ROOT}/dist/ferret.mjs"`, run in the game's project folder. For three.js r160 or newer. In Godot, Unity and Unreal use the engine's own streaming (visibility ranges, Addressables, World Partition), these modules do not run there.
 
 First decide if it is worth it. A map that loads in two seconds and draws in time stays whole. `cut` says so when a map is small. If you do not know what is slow, use the skill `hunt` first.
@@ -69,10 +74,10 @@ Make the content from the numbers of the sector and a seed, never from Math.rand
 
 ## 4. The drawing mode
 
-The pilot measures, changes one thing, measures again and takes it back when it did not help. It knows sharpness, distance of full detail, far detail, small objects, shadows, and skipping what is hidden. A walk, a fast ride and the view from above are kept apart. It remembers the result in the browser's localStorage.
-
-Give it the game's own switches, best step first: `switches: [{ name: 'crowd', steps: [60, 40, 20], set: n => {...}, helps: 'cpu', loss: 2 }]`. `helps` is cpu, gpu or both, `loss` says how much the player misses it. Good ones are the number of people in ruckus, `detail` in kimpact, effects of a composer. If the game limits the pixel ratio, do that before the pilot is made. With a composer pass `pixels: ratio => { renderer.setPixelRatio(ratio); composer.setPixelRatio(ratio) }`. `pilot.facts` and `pilot.log` say what it chose and why.
+Pilot measures timing without touching graphics by default. Keep adaptiveVisuals off. Use the same graphicsSettings() from ferret/sectors.js in both builds. Subscribe once to apply settings at startup and on change. Bind change({ shadows: true }) and the other fields to the player's settings panel. Only pass custom Pilot switches for invisible work such as cache eviction budgets.
 
 ## 5. Check
 
 Walk, drive fast and look from above. There must be no holes, no falling through the ground and no jump in the picture when sectors change. `world.facts()` shows how much is drawn and loaded. Then `hunt` with a route through the map. Say what you could not try, such as phones.
+
+Use the same fixed maxNear for Ruckus CrowdBudget on all devices and omit its frame option. Pass timing information only to scheduling and streaming. On roads and terrain that still exceed the draw-call budget, try staticPage with bounded capacity and measure again.
