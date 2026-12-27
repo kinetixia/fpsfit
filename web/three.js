@@ -18,9 +18,9 @@ const get = async (url, signal) => { const r = await fetch(url, { signal }); if 
 /**
  * @param {string|object} from
  * @param {{scene:object,camera:object,renderer?:object,reach?:{near?:number,data?:number,end?:number,fine?:number},
- * cull?:boolean,memory?:number,budget?:number,hide?:boolean,cast?:Function,onProgress?:(fraction:number)=>void}} options
+ * frame?:{level:number},idleSeconds?:number,packetize?:Function,cull?:boolean,memory?:number,budget?:number,hide?:boolean,cast?:Function,onProgress?:(fraction:number)=>void}} options
  */
-export async function openWorld(from, { scene, camera, renderer, reach, memory, budget, cull = true, hide = true, cast = () => true, onProgress } = {}) {
+export async function openWorld(from, { scene, camera, renderer, reach, memory, budget, frame, idleSeconds, packetize, cull = true, hide = true, cast = () => true, onProgress } = {}) {
   const base = typeof from === 'string' ? from.replace(/[^/]*(\?.*)?$/, '') : from.base ?? '', file = typeof from === 'string' ? await (await get(from)).json() : from
   if (file.format !== 'sectors' || file.version !== 1) throw new Error('This is not a world.json that this version can read.')
   if (!(Number.isFinite(file.size) && file.size > 0) || !Array.isArray(file.sectors)) throw new Error('Invalid sector size or list')
@@ -141,7 +141,7 @@ export async function openWorld(from, { scene, camera, renderer, reach, memory, 
 
   const blank = new THREE.Scene(), tiny = renderer?.isWebGLRenderer ? new THREE.WebGLRenderTarget(1, 1) : null, lens = new THREE.OrthographicCamera(), stand = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ colorWrite: false })); stand.frustumCulled = false; blank.add(stand)
   const sectors = new Sectors({
-    world: file, reach: { end: Math.min(camera.far ?? Infinity, scene.fog?.isFog ? scene.fog.far * 1.05 : device.end), ...reach },
+    world: file, frame, idleSeconds, reach: { end: Math.min(camera.far ?? Infinity, scene.fog?.isFog ? scene.fog.far * 1.05 : device.end), ...reach },
     memory: memory ?? device.memory, budget: budget ?? device.budget, loads: device.loads,
     inView: cull ? volume.stream : null,
     async load(tile, level, signal) {
@@ -161,16 +161,23 @@ export async function openWorld(from, { scene, camera, renderer, reach, memory, 
     // Sends the corners to the graphics card one mesh at a time, before the sector is shown.
     * prepare(t, tile, level) {
       if (level === 'data') { enter(tile, t.data); return }
-      if (!tiny) return
-      const list = []; t.traverse(o => { if (o.isMesh) list.push(o) })
+      if (!tiny && !packetize) return
+      const list = [], uses = packetize ? new Map() : null
+      t.traverse(o => {
+        if (!o.isMesh) return
+        list.push(o)
+        if (uses) uses.set(o.geometry, (uses.get(o.geometry) ?? 0) + 1)
+      })
       for (const o of list) {
+        if (uses?.get(o.geometry) === 1) packetize(THREE, o)
+        if (!tiny) { yield; continue }
         const g = o.geometry, was = [renderer.getRenderTarget(), renderer.shadowMap.enabled, renderer.info.autoReset], range = g.drawRange.count; g.setDrawRange(0, 3); stand.geometry = g
         renderer.shadowMap.enabled = false; renderer.info.autoReset = false; renderer.setRenderTarget(tiny); renderer.render(blank, lens)
         renderer.setRenderTarget(was[0]); renderer.shadowMap.enabled = was[1]; renderer.info.autoReset = was[2]; g.setDrawRange(0, range); yield
       }
     },
     show(t, on, tile, level) { if (level === 'data') return; if (on) root.add(t); else root.remove(t); hidden?.show(t, on, tile, level); tell('show', tile, level, on, t) },
-    drop(t, tile, level) { if (level === 'data') { leave(tile); return } t.traverse(o => o.geometry?.dispose()) },
+    drop(t, tile, level) { if (level === 'data') { if (propsOf.has(tile.id)) leave(tile); return } t.traverse(o => o.geometry?.dispose()) },
     onError: (e, tile, level) => { if (listeners.has('error')) tell('error', e, tile, level); else console.warn(`ferret: sector ${tile.id} (${level}): ${e.message}`) },
   })
   let hidden = hide && renderer?.isWebGLRenderer ? new Hidden(renderer, camera, root, () => { stale = true }) : null

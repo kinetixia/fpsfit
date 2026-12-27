@@ -3,10 +3,10 @@ export class Sectors {
      * @param {{ world: {size:number,sectors:object[],wide?:object[]} | ((i:number,j:number,size:number)=>object|null),
      * load: (tile:any,level:string,signal:AbortSignal)=>unknown, show?:(item:any,on:boolean,tile:any,level:string)=>void,
      * drop?:(item:any,tile:any,level:string)=>void, prepare?:Function, weigh?:Function, size?:number, top?:number,
-     * reach?:{near?:number,data?:number,fine?:number,end?:number},memory?:number,loads?:number,budget?:number,
+     * reach?:{near?:number,data?:number,fine?:number,end?:number},memory?:number,loads?:number,budget?:number,frame?:{level:number},idleSeconds?:number,
      * inView?:(box:number[],distance:number)=>boolean,now?:()=>number,onError?:(error:Error,tile:any,level:string)=>void }} options
      */
-    constructor({ world, load, inView, show, drop, prepare, weigh, size, top, reach, memory, loads, budget, now, onError }: {
+    constructor({ world, load, inView, show, drop, prepare, weigh, size, top, reach, memory, loads, budget, frame, idleSeconds, now, onError }: {
         world: {
             size: number;
             sectors: object[];
@@ -28,6 +28,10 @@ export class Sectors {
         memory?: number;
         loads?: number;
         budget?: number;
+        frame?: {
+            level: number;
+        };
+        idleSeconds?: number;
         inView?: (box: number[], distance: number) => boolean;
         now?: () => number;
         onError?: (error: Error, tile: any, level: string) => void;

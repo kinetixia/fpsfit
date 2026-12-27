@@ -1,9 +1,9 @@
 /**
  * @param {string|object} from
  * @param {{scene:object,camera:object,renderer?:object,reach?:{near?:number,data?:number,end?:number,fine?:number},
- * cull?:boolean,memory?:number,budget?:number,hide?:boolean,cast?:Function,onProgress?:(fraction:number)=>void}} options
+ * frame?:{level:number},idleSeconds?:number,packetize?:Function,cull?:boolean,memory?:number,budget?:number,hide?:boolean,cast?:Function,onProgress?:(fraction:number)=>void}} options
  */
-export function openWorld(from: string | object, { scene, camera, renderer, reach, memory, budget, cull, hide, cast, onProgress }?: {
+export function openWorld(from: string | object, { scene, camera, renderer, reach, memory, budget, frame, idleSeconds, packetize, cull, hide, cast, onProgress }?: {
     scene: object;
     camera: object;
     renderer?: object;
@@ -13,6 +13,11 @@ export function openWorld(from: string | object, { scene, camera, renderer, reac
         end?: number;
         fine?: number;
     };
+    frame?: {
+        level: number;
+    };
+    idleSeconds?: number;
+    packetize?: Function;
     cull?: boolean;
     memory?: number;
     budget?: number;

@@ -167,3 +167,9 @@ Run `node dist/ferret.mjs pack path/to/world.json --out path/to/packed` with a s
 openWorld uses conservative streaming margins and exact frame-by-frame frustum tests. Geometry outside the camera can be preloaded, while collision data remains available behind the player. Occlusion queries can suppress hidden groups. A partly visible mesh still submits its triangles. The device budget estimates sector allocations and does not include the entire browser heap or GPU memory. Save changed object transforms with world.saveProps(). Pass the result to world.restoreProps() before the first sector update.
 
 Run `node bench/visibility.mjs` to compare a 900-sector route. The six-project demo includes BetterNPC and Sentinel.
+
+### Bounded mobile streaming
+
+In `web/sectors.js`, pass `frame` and optionally `idleSeconds: 2.5` to Sectors. A Sentinel FramePacer or a shared object with `level` from 1 to 3 works. Limit loading to two concurrent requests and one at level 3. Pending builders also count toward the queue limit. The idle timeout frees unused ready sectors. Visible sectors remain resident. Arrange for generator cleanup in a finally block when work falls outside the current plan. Leave both options unset for the usual cache policy.
+
+The same options work in `openWorld` from `web/three.js`. For streamed Cobblecat towns pass its named `packetize` export as a function, for example `openWorld(url, {scene, camera, renderer, frame, idleSeconds: 2.5, packetize})`. Ferret applies it once during preparation of each eligible unshared mesh. No dependency is required when the option is omitted.

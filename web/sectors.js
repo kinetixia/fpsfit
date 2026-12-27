@@ -12,15 +12,15 @@ export class Sectors {
    * @param {{ world: {size:number,sectors:object[],wide?:object[]} | ((i:number,j:number,size:number)=>object|null),
    * load: (tile:any,level:string,signal:AbortSignal)=>unknown, show?:(item:any,on:boolean,tile:any,level:string)=>void,
    * drop?:(item:any,tile:any,level:string)=>void, prepare?:Function, weigh?:Function, size?:number, top?:number,
-   * reach?:{near?:number,data?:number,fine?:number,end?:number},memory?:number,loads?:number,budget?:number,
+   * reach?:{near?:number,data?:number,fine?:number,end?:number},memory?:number,loads?:number,budget?:number,frame?:{level:number},idleSeconds?:number,
    * inView?:(box:number[],distance:number)=>boolean,now?:()=>number,onError?:(error:Error,tile:any,level:string)=>void }} options
    */
-  constructor({ world, load, inView = null, show = () => {}, drop = () => {}, prepare = null, weigh = null, size = world.size ?? 64, top = null, reach = {}, memory = 512e6, loads = 6, budget = 2, now = () => performance.now(), onError = () => {} }) {
+  constructor({ world, load, inView = null, show = () => {}, drop = () => {}, prepare = null, weigh = null, size = world.size ?? 64, top = null, reach = {}, memory = 512e6, loads = 6, budget = 2, frame = null, idleSeconds = Infinity, now = () => performance.now(), onError = () => {} }) {
     if (!Number.isFinite(size) || size <= 0) throw new Error('Expected a positive sector size')
     if (typeof world === 'function' && top != null && (!Number.isInteger(Math.log2(top / size)) || top < size || !Number.isFinite(top))) {
       throw new Error('The largest tile must be a power of two times the sector size')
     }
-    Object.assign(this, { inView, load, show, drop, prepare, weigh, size, memory, loads, budget, now, onError })
+    Object.assign(this, { inView, load, show, drop, prepare, weigh, size, memory, loads, budget, frame, idleSeconds, now, onError })
     this.endless = typeof world === 'function'
     if (this.endless) { this.make = world; this.known = new Map(); this.top = top ?? size }
     else { this.maps = new Map([[size, new Map(world.sectors.map(s => [s.id, s]))], ...(world.wide ?? []).map(w => [w.size, new Map(w.sectors.map(s => [s.id, s]))])]); this.top = Math.max(...this.maps.keys()) }
@@ -50,7 +50,7 @@ export class Sectors {
    */
   update(eye, dt = 1 / 60, view = null) {
     if (this.gone) return
-    this.time += dt; this.room = Math.max(this.budget, dt * 100) // when frames are long anyway, a tenth of them goes into loading
+    this.time += dt; this.room = this.frame ? this.budget * (this.frame.level === 3 ? 0.6 : 1) : Math.max(this.budget, dt * 100)
     if (this.eye) {
       const k = Math.min(1, dt * 4), jump = Math.hypot(eye.x - this.eye.x, eye.y - this.eye.y, eye.z - this.eye.z) > this.size * 1.5
       for (const a of ['x', 'y', 'z']) this.speed[a] = jump ? 0 : this.speed[a] + ((eye[a] - this.eye[a]) / Math.max(dt, 1e-3) - this.speed[a]) * k
@@ -108,6 +108,10 @@ export class Sectors {
     this.shown = next; this.queue = []; this.waiting = 0
     for (const s of this.slots.values()) {
       if (s.wanted === this.round) { if (s.state !== 'ready' && s.state !== 'lost') this.waiting++; if (s.state === 'idle' && s.after <= this.time) this.queue.push(s) }
+      else if (this.frame && s.state === 'working' && !this.shown.has(s)) {
+        s.steps?.return?.()
+        this.free(s)
+      }
       else if (s.state === 'loading') { s.stop.abort(); this.slots.delete(s.key) }
       else if (s.state === 'idle' || s.state === 'lost') this.slots.delete(s.key)
       else if (s.level === 'data' && this.far(s.tile) > reach.data * 1.2 + 8) this.free(s)
@@ -124,13 +128,17 @@ export class Sectors {
   free(s) { if (s.state === 'ready' || s.state === 'working') { this.bytes -= s.bytes; const on = this.shown.delete(s); if (s.thing) { if (on) this.show(s.thing, false, s.tile, s.level); this.drop(s.thing, s.tile, s.level) } } s.state = 'free'; this.slots.delete(s.key) }
   // Things that were left behind stay in memory until it is needed, so turning back costs nothing. If even the needed ones do not fit, the player sees a little less far in full quality.
   tidy() {
+    if (Number.isFinite(this.idleSeconds)) for (const s of this.slots.values()) {
+      if (s.state === 'ready' && s.wanted !== this.round && !this.shown.has(s) && this.time - s.used > this.idleSeconds) this.free(s)
+    }
     if (this.bytes > this.memory) for (const s of [...this.slots.values()].filter(s => s.state === 'ready' && s.wanted !== this.round && !this.shown.has(s)).sort((a, b) => a.used - b.used)) { if (this.bytes <= this.memory * 0.9) break; this.free(s) }
     const q = this.squeeze
     if (this.bytes > this.memory && !this.waiting) this.squeeze = Math.max(0.25, q * 0.9)
     else if (q < 1 && this.bytes < this.memory * 0.6 && !this.waiting) this.squeeze = Math.min(1, q * 1.05)
   }
   pump() {
-    while (this.running < this.loads && this.queue.length) {
+    const concurrency = this.frame ? Math.min(this.loads, this.frame.level === 3 ? 1 : 2) : this.loads
+    while (this.running < concurrency && this.queue.length && (!this.frame || (this.work?.length ?? 0) + this.running < concurrency * 2)) {
       const s = this.queue.pop(); if (s.state !== 'idle' || this.slots.get(s.key) !== s) continue
       s.state = 'loading'; s.stop = new AbortController(); this.running++
       Promise.resolve().then(() => this.load(s.tile, s.level, s.stop.signal)).then(thing => {
