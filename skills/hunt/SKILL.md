@@ -77,4 +77,4 @@ Roblox is another job, use `rocore` if it is installed.
 
 `.ferret/` holds a recording of the game and git ignores it. Do not commit it or quote its files, it can contain what the game's server sent.
 
-With Ruckus use CrowdBudget with the same maxNear and no frame option. With Ferret use graphicsSettings and keep Pilot adaptiveVisuals off. Do not copy a temporary quality change from a profiling trial into the game.
+With BetterNPC use CrowdBudget with the same maxNear and no frame option. With Ferret use graphicsSettings and keep Pilot adaptiveVisuals off. Do not copy a temporary quality change from a profiling trial into the game.

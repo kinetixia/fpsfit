@@ -1,9 +1,9 @@
-export function graphicsSettings(key: string, storage: any): {
+export function graphicsSettings(key: string, storage: any, { distances, defaults }?: {
+    distances?: number[];
+    defaults?: {};
+}): {
     readonly value: Readonly<{
-        shadows: false;
-        effects: false;
-        grass: true;
-        distance: 320;
+        [k: string]: any;
     }>;
     subscribe(fn: any): () => boolean;
     change(values: any): void;

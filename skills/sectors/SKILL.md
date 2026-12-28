@@ -80,4 +80,6 @@ Pilot measures timing without touching graphics by default. Keep adaptiveVisuals
 
 Walk, drive fast and look from above. There must be no holes, no falling through the ground and no jump in the picture when sectors change. `world.facts()` shows how much is drawn and loaded. Then `hunt` with a route through the map. Say what you could not try, such as phones.
 
-Use the same fixed maxNear for Ruckus CrowdBudget on all devices and omit its frame option. Pass timing information only to scheduling and streaming. On roads and terrain that still exceed the draw-call budget, try staticPage with bounded capacity and measure again.
+Use the same fixed maxNear for BetterNPC CrowdBudget on all devices and omit its frame option. Pass timing information only to scheduling and streaming. On roads and terrain that still exceed the draw-call budget, try staticPage with bounded capacity and measure again.
+
+Configure draw ranges per world scale using graphicsSettings(key, storage, { distances, defaults }). Use a storage key unique to the game. Keep one shared set of graphics defaults and user settings across input methods. Validate reset and reload with blocked storage and avoid changing player-selected distances on slow frames.

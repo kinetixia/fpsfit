@@ -104,3 +104,46 @@ try {
   map.dispose()
   rapier.free()
 }
+
+// An unrelated host with a rotated counter, a translated item and its own economy.
+import { Town, Grid, shoplifting, shelfFront, addPerson } from '../../../ruckus/web/index.js'
+import { TownResidents } from '../../../betternpc/web/index.js'
+{
+  const grid = Grid.from({ bounds: [-20, -20, 20, 20], at: () => 'foot' })
+  const town = new Town({
+    grid,
+    places: [{ id: 'atelier', kind: 'hardware', at: [0, 0, 0] }],
+    hour: 12,
+    set: { crowd: 0 },
+  })
+  const place = town.byId.get('atelier')
+  const player = town.addPlayer({ x: 1, z: 0 })
+  const clerk = addPerson(town, { x: 2, z: 0, role: 'clerk', place: place.id, does: 'stand', a: Math.PI / 2 })
+  const lines = []
+  const residents = new TownResidents(town, {
+    names: ['Lou'],
+    lines: { clerk: 'Bonjour', stop: 'Stop !' },
+    onLine: (l) => lines.push(l.text),
+  })
+  residents.bind(place, [clerk])
+  town.observes = (q, x, z) => residents.canSee(q, { x, z })
+  assert.equal(residents.talk(player).text, 'Bonjour')
+  const shelves = [shelfFront((x, z) => [z, -x], 3, 0.4, 'paint')]
+  const action = shoplifting(town, player, {
+    catalog: { paint: ['Peinture', 23] },
+    location: () => ({ place, shelves }),
+  })
+  let alarms = 0
+  town.on('alarm', () => alarms++)
+  assert.ok(action.start())
+  town.time += 3
+  action.update()
+  action.update()
+  assert.equal(alarms, 1)
+  assert.equal(player.loot[0].what, 'Peinture')
+  assert.deepEqual(lines, ['Bonjour', 'Stop !'])
+  assert.equal(residents.talk(player, clerk).key, 'distrust')
+  assert.doesNotThrow(() => JSON.stringify(town.save()))
+  residents.dispose()
+  console.log('Verified translated shelf, single alarm, resident memory and serialization')
+}

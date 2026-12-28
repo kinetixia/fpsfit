@@ -45,3 +45,17 @@ test('device memory affects scheduling but never draw distance', () => {
     assert.equal(deviceBudget(device).end, end)
   }
 })
+test('projects choose view ranges and defaults without unnecessary updates', () => {
+  const prefs = graphicsSettings('island', {}, { distances: [20, 40], defaults: { grass: false, distance: 40 } })
+  let calls = 0
+  prefs.subscribe(() => calls++)
+  prefs.change({ distance: 40 })
+  assert.equal(calls, 1)
+  prefs.change({ distance: 20 })
+  assert.equal(prefs.value.distance, 20)
+  prefs.reset()
+  assert.equal(prefs.value.distance, 40)
+  assert.equal(prefs.value.grass, false)
+  assert.equal(calls, 3)
+  assert.throws(() => graphicsSettings('x', {}, { distances: [NaN, -1] }), RangeError)
+})

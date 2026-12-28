@@ -1,6 +1,6 @@
 {
   "name": "ferret",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Finds what slows a game down by trying cures inside the running game, then proves that a fix helped and kept the picture.",
   "private": true,
   "license": "MIT",
